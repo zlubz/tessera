@@ -171,6 +171,56 @@ jobs:
           Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" -ErrorAction SilentlyContinue
           "- Settings window: direct launch $a; via Tessera.Core $b; visible, on screen, responsive; single instance OK" | Out-File $env:GITHUB_STEP_SUMMARY -Append
 
+      - name: Smoke test - every Settings page opens (UI Automation) with screenshots
+        timeout-minutes: 4
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
+          $shots = Join-Path $env:GITHUB_WORKSPACE 'ci-screenshots'
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          $p = Start-Process (Join-Path $dir 'Tessera.Settings.exe') -PassThru
+          for ($i = 0; $i -lt 120 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh(); if ($p.HasExited) { break } }
+          if ($p.HasExited -or $p.MainWindowHandle -eq [IntPtr]::Zero) { Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" | Out-Host; throw 'Settings window did not appear' }
+          Start-Sleep -Seconds 2
+          $A = [System.Windows.Automation.AutomationElement]
+          $root = $A::FromHandle($p.MainWindowHandle)
+          $navCond = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, 'Nav')
+          $nav = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $navCond)
+          if (-not $nav) { throw 'Navigation list not found' }
+          $itemCond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+          $items = $nav.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond)
+          if ($items.Count -ne 4) { throw "Expected 4 pages, found $($items.Count)" }
+          $pageIds = 'PageGeneral', 'PagePlacement', 'PageDiagnostics', 'PageAbout'
+          for ($k = 0; $k -lt $items.Count; $k++) {
+            $sel = $items[$k].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            $sel.Select()
+            Start-Sleep -Seconds 2
+            $p.Refresh()
+            if ($p.HasExited -or -not $p.Responding) { Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" | Out-Host; throw "Settings died or hung on page $($pageIds[$k])" }
+            $pageCond = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, $pageIds[$k])
+            $page = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $pageCond)
+            if (-not $page -or $page.Current.IsOffscreen) { throw "Page $($pageIds[$k]) is not visible after selecting it" }
+            $r = $root.Current.BoundingRectangle
+            $bmp = New-Object System.Drawing.Bitmap ([int]$r.Width), ([int]$r.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $bmp.Size)
+            $bmp.Save((Join-Path $shots "settings-$($k+1)-$($pageIds[$k]).png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            Write-Host "Page $($pageIds[$k]): OK"
+          }
+          [void]$p.CloseMainWindow(); [void]$p.WaitForExit(10000)
+          if (Select-String -Path "$env:LOCALAPPDATA\Tessera\logs\settings.log" -Pattern 'FATAL' -Quiet) { Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" | Out-Host; throw 'settings.log contains a FATAL entry' }
+          "- Settings pages: General, Launch placement, Diagnostics, About all open without errors (screenshots in the ci-screenshots artifact)" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-screenshots-${{ env.INFO_VERSION }}
+          path: ci-screenshots/*
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Smoke test - diagnostics bundle contains no user name
         timeout-minutes: 3
         shell: pwsh
