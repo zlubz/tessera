@@ -157,7 +157,21 @@ public sealed unsafe class Host
         try
         {
             if (!File.Exists(AppPaths.SettingsExe)) { _log.Warn("Settings app not found at " + AppPaths.SettingsExe); return; }
-            Process.Start(new ProcessStartInfo(AppPaths.SettingsExe) { UseShellExecute = false, WorkingDirectory = AppPaths.AppDir });
+            var p = Process.Start(new ProcessStartInfo(AppPaths.SettingsExe) { UseShellExecute = false, WorkingDirectory = AppPaths.AppDir });
+            if (p is null) { _log.Warn("Settings app did not start."); return; }
+            int pid = p.Id;
+            _log.Info($"Started Settings (pid {pid}).");
+            // Report a Settings process that dies right away (its own log, settings.log, has the details).
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (p.WaitForExit(15_000))
+                        _log.Warn($"Settings (pid {pid}) exited after start with code {p.ExitCode}. See settings.log in the log folder.");
+                }
+                catch { }
+                finally { p.Dispose(); }
+            });
         }
         catch (Exception ex) { _log.Error("Could not start Settings: " + ex.Message); }
     }

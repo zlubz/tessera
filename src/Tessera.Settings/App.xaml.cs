@@ -14,12 +14,49 @@ public partial class App : Application
     private Mutex? _mutex;
     private EventWaitHandle? _activate;
 
+    /// <summary>Runs before App.xaml is parsed, so even resource/theme failures are logged.</summary>
+    static App()
+    {
+        StartupLog.Write($"Settings starting: {Environment.ProcessPath} args=[{string.Join(" ", Environment.GetCommandLineArgs().Skip(1))}] " +
+                         $"cwd={Environment.CurrentDirectory} base={AppContext.BaseDirectory} os={Environment.OSVersion.Version} " +
+                         $"runtime={System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            StartupLog.Fatal("AppDomain (terminating=" + e.IsTerminating + ")", e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString()));
+        TaskScheduler.UnobservedTaskException += (_, e) => { StartupLog.Write("Unobserved task exception: " + e.Exception); e.SetObserved(); };
+    }
+
+    public App()
+    {
+        DispatcherUnhandledException += (_, e) =>
+        {
+            StartupLog.Fatal("UI thread", e.Exception);
+            // Keep running when the window already exists; otherwise there is nothing useful to show.
+            e.Handled = MainWindow is { IsLoaded: true };
+            if (!e.Handled) Shutdown(10);
+        };
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        try
+        {
+            Startup_Core(e);
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Fatal("OnStartup", ex);
+            Shutdown(11);
+        }
+    }
+
+    private void Startup_Core(StartupEventArgs e)
+    {
+        StartupLog.Write("OnStartup: checking single instance");
         _mutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
         {
             // Bring the existing Settings window to the front and quit.
+            StartupLog.Write("Another Settings instance is running; asking it to come to the front.");
             try { EventWaitHandle.OpenExisting(ActivateEventName).Set(); } catch (WaitHandleCannotBeOpenedException) { }
             Shutdown();
             return;
@@ -41,9 +78,11 @@ public partial class App : Application
             catch { /* the status card shows "not running" with a Start button */ }
         }
 
+        StartupLog.Write("Creating main window");
         var window = new MainWindow();
         MainWindow = window;
         window.Show();
+        StartupLog.Write($"Main window shown at {window.Left:0},{window.Top:0} size {window.ActualWidth:0}x{window.ActualHeight:0} state {window.WindowState}");
     }
 
     public static void ApplyTheme(ThemePreference pref)
@@ -60,6 +99,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        StartupLog.Write($"Settings exiting (code {e.ApplicationExitCode}).");
         _activate?.Dispose();
         _mutex?.Dispose();
         base.OnExit(e);

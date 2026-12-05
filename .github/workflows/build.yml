@@ -112,6 +112,65 @@ jobs:
           Write-Host "Core private memory after start: $mb MB"
           "## Smoke test`n- Silent install: OK (files, autostart, uninstall entry, Start menu shortcut)`n- Tessera.Core running, private memory $mb MB" | Out-File $env:GITHUB_STEP_SUMMARY -Append
 
+      - name: Smoke test - Settings window opens, is on screen and responds
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          Add-Type -Namespace W -Name U -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+          [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+          [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+          public struct RECT { public int L, T, R, B; }
+          '@
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
+          $since = Get-Date
+          function Dump {
+            Write-Host '--- settings.log ---'; Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" -ErrorAction SilentlyContinue
+            Write-Host '--- tessera.log (tail) ---'; Get-Content "$env:LOCALAPPDATA\Tessera\logs\tessera.log" -Tail 40 -ErrorAction SilentlyContinue
+            Write-Host '--- Application event log ---'
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error', 'Windows Error Reporting' } |
+              ForEach-Object { "[$($_.TimeCreated)] $($_.ProviderName) $($_.Id)`n$($_.Message)`n" }
+          }
+          function WaitWindow($proc, [string]$how) {
+            for ($i = 0; $i -lt 120; $i++) {
+              $proc.Refresh()
+              if ($proc.HasExited) { Dump; throw "${how}: Tessera.Settings exited with code $($proc.ExitCode) instead of showing its window" }
+              if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            $h = $proc.MainWindowHandle
+            if ($h -eq [IntPtr]::Zero) { Dump; throw "${how}: no main window after 30 s" }
+            if (-not [W.U]::IsWindowVisible($h)) { Dump; throw "${how}: main window exists but is not visible" }
+            if ([W.U]::MonitorFromWindow($h, 0) -eq [IntPtr]::Zero) { Dump; throw "${how}: main window is off-screen" }
+            $r = New-Object W.U+RECT; [void][W.U]::GetWindowRect($h, [ref]$r)
+            $res = [IntPtr]::Zero
+            if ([W.U]::SendMessageTimeout($h, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 5000, [ref]$res) -eq [IntPtr]::Zero) { Dump; throw "${how}: window not responding" }
+            Start-Sleep -Seconds 3
+            $proc.Refresh()
+            if ($proc.HasExited -or -not $proc.Responding) { Dump; throw "${how}: window stopped responding or exited after appearing" }
+            Write-Host "${how}: OK - '$($proc.MainWindowTitle)' at $($r.L),$($r.T) size $($r.R-$r.L)x$($r.B-$r.T)"
+            return "'$($proc.MainWindowTitle)' $($r.R-$r.L)x$($r.B-$r.T)"
+          }
+          # 1) Launch the executable directly (Start menu shortcut path)
+          $p = Start-Process (Join-Path $dir 'Tessera.Settings.exe') -PassThru
+          $a = WaitWindow $p 'Direct launch'
+          [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(10000)) { Dump; throw 'Settings did not close when asked' }
+          # 2) Launch through Tessera.Core (tray left-click / second launch sends OpenSettings)
+          if (-not (Get-Process Tessera.Core -ErrorAction SilentlyContinue)) { Start-Process (Join-Path $dir 'Tessera.Core.exe') | Out-Null; Start-Sleep 3 }
+          $c = Start-Process (Join-Path $dir 'Tessera.Core.exe') -PassThru; $c.WaitForExit()
+          $q = $null
+          for ($i = 0; $i -lt 60 -and -not $q; $i++) { $q = Get-Process Tessera.Settings -ErrorAction SilentlyContinue | Select-Object -First 1; Start-Sleep -Milliseconds 250 }
+          if (-not $q) { Dump; throw 'Opening Settings through Tessera.Core started no Settings process' }
+          $b = WaitWindow $q 'Via Tessera.Core'
+          # 3) Second launch while open activates the existing window instead of opening another
+          $p2 = Start-Process (Join-Path $dir 'Tessera.Settings.exe') -PassThru; $p2.WaitForExit(15000) | Out-Null
+          if ((Get-Process Tessera.Settings -ErrorAction SilentlyContinue).Count -ne 1) { Dump; throw 'Single-instance check failed' }
+          [void]$q.CloseMainWindow(); $q.WaitForExit(10000) | Out-Null
+          Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" -ErrorAction SilentlyContinue
+          "- Settings window: direct launch $a; via Tessera.Core $b; visible, on screen, responsive; single instance OK" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
       - name: Smoke test - diagnostics bundle contains no user name
         timeout-minutes: 3
         shell: pwsh
