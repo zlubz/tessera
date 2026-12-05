@@ -126,12 +126,12 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
           $since = Get-Date
           function Dump {
-            Write-Host '--- settings.log ---'; Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" -ErrorAction SilentlyContinue
-            Write-Host '--- tessera.log (tail) ---'; Get-Content "$env:LOCALAPPDATA\Tessera\logs\tessera.log" -Tail 40 -ErrorAction SilentlyContinue
+            Write-Host '--- settings.log ---'; Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" -ErrorAction SilentlyContinue | Out-Host
+            Write-Host '--- tessera.log (tail) ---'; Get-Content "$env:LOCALAPPDATA\Tessera\logs\tessera.log" -Tail 40 -ErrorAction SilentlyContinue | Out-Host
             Write-Host '--- Application event log ---'
             Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
               Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error', 'Windows Error Reporting' } |
-              ForEach-Object { "[$($_.TimeCreated)] $($_.ProviderName) $($_.Id)`n$($_.Message)`n" }
+              ForEach-Object { "[$($_.TimeCreated)] $($_.ProviderName) $($_.Id)`n$($_.Message)`n" } | Out-Host
           }
           function WaitWindow($proc, [string]$how) {
             for ($i = 0; $i -lt 120; $i++) {
