@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using Tessera.Engine.Settings;
 using Tessera.Platform;
