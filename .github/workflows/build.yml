@@ -192,15 +192,17 @@ jobs:
           $items = $nav.FindAll([System.Windows.Automation.TreeScope]::Children, $itemCond)
           if ($items.Count -ne 4) { throw "Expected 4 pages, found $($items.Count)" }
           $pageIds = 'PageGeneral', 'PagePlacement', 'PageDiagnostics', 'PageAbout'
+          # Layout panels are not in the UI Automation tree, so each page is identified by text that only it shows.
+          $marker = @{ PageGeneral = 'Tessera features'; PagePlacement = 'Which monitor'; PageDiagnostics = 'System information'; PageAbout = 'License' }
           for ($k = 0; $k -lt $items.Count; $k++) {
             $sel = $items[$k].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
             $sel.Select()
             Start-Sleep -Seconds 2
             $p.Refresh()
             if ($p.HasExited -or -not $p.Responding) { Get-Content "$env:LOCALAPPDATA\Tessera\logs\settings.log" | Out-Host; throw "Settings died or hung on page $($pageIds[$k])" }
-            $pageCond = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, $pageIds[$k])
+            $pageCond = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $marker[$pageIds[$k]])
             $page = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $pageCond)
-            if (-not $page -or $page.Current.IsOffscreen) { throw "Page $($pageIds[$k]) is not visible after selecting it" }
+            if (-not $page -or $page.Current.IsOffscreen) { throw "Page $($pageIds[$k]) is not visible after selecting it (text '$($marker[$pageIds[$k]])' not found)" }
             $r = $root.Current.BoundingRectangle
             $bmp = New-Object System.Drawing.Bitmap ([int]$r.Width), ([int]$r.Height)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
