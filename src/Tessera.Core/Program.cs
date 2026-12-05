@@ -12,6 +12,7 @@ namespace Tessera.Core;
 ///   --exit          ask a running instance to exit, then return
 ///   --recover       undo any changes journaled by a crashed run, then return (no UI)
 ///   --diagnostics   write a diagnostics zip to the Desktop and select it in Explorer, then return
+///   --simulate-crash  test hook: makes the running instance crash on purpose (to verify crash recovery)
 /// </summary>
 public static class Program
 {
@@ -26,6 +27,9 @@ public static class Program
 
         if (argSet.Contains("--exit"))
             return CoreLink.RequestExitAndWait(10_000) ? 0 : 1;
+
+        if (argSet.Contains("--simulate-crash"))
+            return CoreLink.Send(CoreLink.Command.SimulateCrash) ? 0 : 1;
 
         if (argSet.Contains("--recover"))
         {
@@ -59,11 +63,11 @@ public static class Program
         // Restart automatically after a crash or hang (not after reboots or updates).
         Native.RegisterApplicationRestart("--restarted", 4 /* RESTART_NO_PATCH */ | 8 /* RESTART_NO_REBOOT */);
 
-        var host = new Host(log, argSet.Contains("--restarted"));
+        var host = new Host(log, argSet.Contains("--restarted"), argSet.Contains("--autostart"));
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            log.Error("Unhandled exception: " + e.ExceptionObject);
-            host.EmergencyCleanup();
+            log.Error("Unhandled exception (crash): " + e.ExceptionObject);
+            host.EmergencyCleanup(e.ExceptionObject?.GetType().Name ?? "unknown");
         };
         try
         {
@@ -72,7 +76,7 @@ public static class Program
         catch (Exception ex)
         {
             log.Error("Fatal: " + ex);
-            host.EmergencyCleanup();
+            host.EmergencyCleanup(ex.GetType().Name);
             return 3;
         }
         finally

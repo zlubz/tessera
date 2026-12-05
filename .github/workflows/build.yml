@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -27,7 +31,13 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Unit tests (engine)
-        run: dotnet run --project tests/Tessera.Engine.Tests -c Release
+        shell: pwsh
+        run: |
+          $out = dotnet run --project tests/Tessera.Engine.Tests -c Release 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Host
+          "## Unit tests (Windows runner)`n``````n$(($out | Select-String 'passed|FAIL') -join "`n")`n``````" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          exit $code
 
       - name: Build all projects (Windows targets, warnings visible)
         run: dotnet build Tessera.slnx -c Release -p:InformationalVersion=$env:INFO_VERSION
@@ -75,32 +85,111 @@ jobs:
           name: Tessera-${{ env.INFO_VERSION }}
           path: dist/*
           if-no-files-found: error
+          retention-days: 90
 
-      - name: Smoke test - silent install, verify, silent uninstall
+      # NOTE: Start-Process -Wait also waits for child processes (Setup starts Tessera.Core, which keeps running),
+      # so these steps wait only for the process itself with WaitForExit().
+      - name: Smoke test - silent install and verify
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist/TesseraSetup-*.exe | Select-Object -First 1
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
-          $p = Start-Process $setup.FullName -ArgumentList '/quiet' -PassThru -Wait
+          $p = Start-Process $setup.FullName -ArgumentList '/quiet' -PassThru
+          $p.WaitForExit()
           if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\Tessera-setup.log"; throw "Setup exit code $($p.ExitCode)" }
-          foreach ($f in 'Tessera.Core.exe','Tessera.Settings.exe','Tessera.Uninstall.exe') {
+          foreach ($f in 'Tessera.Core.exe','Tessera.Settings.exe','Tessera.Uninstall.exe','LICENSE.txt') {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "Not installed: $f" }
           }
           $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Tessera -ErrorAction SilentlyContinue).Tessera
-          if (-not $run) { throw 'Autostart entry missing' }
+          if (-not $run -or $run -notlike '*--autostart*') { throw "Autostart entry missing or wrong: $run" }
           if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tessera')) { throw 'Uninstall registration missing' }
           if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Tessera.lnk'))) { throw 'Start menu shortcut missing' }
-          Start-Sleep -Seconds 3
+          Start-Sleep -Seconds 5
           $core = Get-Process Tessera.Core -ErrorAction SilentlyContinue
-          Write-Host "Core running after install: $([bool]$core)"
-          if ($core) { Write-Host "Core private memory: $([math]::Round($core.PrivateMemorySize64/1MB,1)) MB" }
-          $p = Start-Process (Join-Path $dir 'Tessera.Core.exe') -ArgumentList '--diagnostics' -PassThru -Wait
-          Write-Host "--diagnostics exit code $($p.ExitCode)"
-          Start-Process (Join-Path $dir 'Tessera.Uninstall.exe') -ArgumentList '/quiet','/purge' -Wait
-          for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Milliseconds 500 }
+          if (-not $core) { Get-Content "$env:LOCALAPPDATA\Tessera\logs\tessera.log" -ErrorAction SilentlyContinue; throw 'Tessera.Core is not running after install' }
+          $mb = [math]::Round($core.PrivateMemorySize64/1MB,1)
+          Write-Host "Core private memory after start: $mb MB"
+          "## Smoke test`n- Silent install: OK (files, autostart, uninstall entry, Start menu shortcut)`n- Tessera.Core running, private memory $mb MB" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Smoke test - diagnostics bundle contains no user name
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
+          $desk = [Environment]::GetFolderPath('Desktop')
+          Get-ChildItem $desk -Filter 'Tessera-diagnostics-*.zip' -ErrorAction SilentlyContinue | Remove-Item
+          $p = Start-Process (Join-Path $dir 'Tessera.Core.exe') -ArgumentList '--diagnostics' -PassThru
+          $p.WaitForExit()
+          $zip = Get-ChildItem $desk -Filter 'Tessera-diagnostics-*.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'Diagnostics zip not created' }
+          $x = Join-Path $env:RUNNER_TEMP 'diag'
+          Expand-Archive $zip.FullName $x -Force
+          Get-Content (Join-Path $x 'report.txt')
+          $all = Get-ChildItem $x -Recurse -File | ForEach-Object { Get-Content $_.FullName -Raw }
+          $joined = $all -join "`n"
+          if ($joined -match [regex]::Escape($env:USERNAME)) { throw "User name '$env:USERNAME' found in diagnostics" }
+          if ($joined -match [regex]::Escape($env:COMPUTERNAME)) { throw "Computer name found in diagnostics" }
+          foreach ($needle in 'MONITORS','DISPLAY TOPOLOGY','WINDOWS','build') { if ($joined -notmatch $needle) { throw "Report missing $needle" } }
+          "- Diagnostics bundle: created; no user name or computer name inside" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Smoke test - crash recovery distinguishes exit kinds
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
+          $core = Join-Path $dir 'Tessera.Core.exe'
+          $journal = Join-Path $env:LOCALAPPDATA 'Tessera\state\recovery-journal.json'
+          $log = Join-Path $env:LOCALAPPDATA 'Tessera\logs\tessera.log'
+          function J { Get-Content $journal -Raw | ConvertFrom-Json }
+          function WaitCore([bool]$running, [int]$sec) {
+            for ($i = 0; $i -lt $sec * 4; $i++) { if ([bool](Get-Process Tessera.Core -ErrorAction SilentlyContinue) -eq $running) { return $true }; Start-Sleep -Milliseconds 250 }
+            return $false
+          }
+          # 1) Clean exit requested by another process
+          $p = Start-Process $core -ArgumentList '--exit' -PassThru; $p.WaitForExit()
+          if (-not (WaitCore $false 10)) { throw 'Core did not exit on --exit' }
+          $j = J; Write-Host "after --exit: $($j | ConvertTo-Json -Compress)"
+          if (-not $j.cleanExit -or $j.exitState -ne 'clean' -or $j.exitDetail -ne 'exit-command') { throw 'Clean exit not recorded correctly' }
+          # 2) Forced termination (what Task Manager "End task" does)
+          Start-Process $core | Out-Null
+          if (-not (WaitCore $true 10)) { throw 'Core did not start' }
+          Start-Sleep -Seconds 3
+          Stop-Process -Name Tessera.Core -Force
+          WaitCore $false 10 | Out-Null
+          Start-Process $core | Out-Null
+          if (-not (WaitCore $true 10)) { throw 'Core did not restart' }
+          Start-Sleep -Seconds 3
+          if (-not (Select-String -Path $log -Pattern 'Previous exit: Terminated' -Quiet)) { Get-Content $log -Tail 30; throw 'Termination was not detected on next start' }
+          # 3) Crash (after 65 s so Windows Error Reporting restarts it automatically)
+          Write-Host 'Waiting 65 s so Windows will auto-restart Tessera after the simulated crash...'
+          Start-Sleep -Seconds 65
+          $before = (Get-Process Tessera.Core).Id
+          $p = Start-Process $core -ArgumentList '--simulate-crash' -PassThru; $p.WaitForExit()
+          for ($i = 0; $i -lt 40 -and (Get-Process -Id $before -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+          $j = J; Write-Host "after crash: exitState=$($j.exitState) detail=$($j.exitDetail) pid=$($j.processId)"
+          $crashRecorded = ($j.exitState -eq 'crash') -or (Select-String -Path $log -Pattern 'Previous exit: Crashed' -Quiet)
+          if (-not $crashRecorded) { Get-Content $log -Tail 40; throw 'Crash was not recorded' }
+          $restarted = WaitCore $true 60
+          Write-Host "Auto-restarted by Windows after crash: $restarted"
+          if (-not $restarted) { Start-Process $core | Out-Null; WaitCore $true 10 | Out-Null }
+          Start-Sleep -Seconds 3
+          if (-not (Select-String -Path $log -Pattern 'Previous exit: Crashed' -Quiet)) { Get-Content $log -Tail 40; throw 'Crash not reported on next start' }
+          "- Crash recovery: clean exit recorded as clean; forced termination detected as Terminated; simulated crash recorded as Crashed (auto-restart by Windows: $restarted)" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Smoke test - silent uninstall leaves nothing behind
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
+          $p = Start-Process (Join-Path $dir 'Tessera.Uninstall.exe') -ArgumentList '/quiet','/purge' -PassThru
+          $p.WaitForExit()
+          for ($i = 0; $i -lt 90 -and ((Test-Path $dir) -or (Test-Path "$env:APPDATA\Tessera")); $i++) { Start-Sleep -Milliseconds 500 }
           Get-Content "$env:TEMP\Tessera-setup.log" -ErrorAction SilentlyContinue
           if (Test-Path $dir) { throw 'Install folder not removed by uninstaller' }
           if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Tessera -ErrorAction SilentlyContinue) { throw 'Autostart entry left behind' }
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tessera') { throw 'Uninstall registration left behind' }
+          if (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Tessera.lnk')) { throw 'Start menu shortcut left behind' }
           if (Get-Process Tessera.Core -ErrorAction SilentlyContinue) { throw 'Tessera.Core still running after uninstall' }
-          Write-Host 'Smoke test passed.'
+          if ((Test-Path "$env:APPDATA\Tessera") -or (Test-Path "$env:LOCALAPPDATA\Tessera")) { throw '/purge left settings or logs behind' }
+          "- Silent uninstall with /purge: no files, registry entries, shortcut or process left" | Out-File $env:GITHUB_STEP_SUMMARY -Append

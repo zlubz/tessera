@@ -76,7 +76,7 @@ public static unsafe partial class InstallerCore
         if (CoreLink.IsRunning)
         {
             Log("Asking Tessera.Core to exit.");
-            CoreLink.RequestExitAndWait(8000);
+            CoreLink.RequestExitAndWait(8000, CoreLink.Command.ExitForInstaller);
         }
         foreach (var name in new[] { "Tessera.Settings", "Tessera.Core" })
         {

@@ -243,3 +243,104 @@ public static class OriginTests
         Assert.Null(h.LatestBetween(0, 5, 0));
     }
 }
+
+/// <summary>Phase 1 audit: races, stale interactions, reused handles, simultaneous and automatic launches.</summary>
+public static class OriginAuditTests
+{
+    private const string M1 = @"\\.\DISPLAY1";
+    private const string M2 = @"\\.\DISPLAY2";
+    private const int Explorer = 100, Chrome = 200, AppA = 300, AppB = 301, Discord = 500;
+
+    private static InteractionHistory H(params Interaction[] items)
+    {
+        var h = new InteractionHistory();
+        foreach (var i in items) h.Add(i);
+        return h;
+    }
+
+    private static OriginResult R(InteractionHistory h, long show, long? start, int pid, string cursor = M1, long hwnd = 0,
+        long? lastInput = null, bool grace = false, PlacementMode mode = PlacementMode.LaunchOrigin) =>
+        OriginResolver.Resolve(new OriginQuery
+        {
+            ShowTick = show, ProcessStartTick = start, ProcessId = pid, CursorMonitorId = cursor,
+            WindowHandle = hwnd, LastInputTick = lastInput, StartupGrace = grace,
+        }, h, new OriginOptions { Mode = mode });
+
+    [Test] public static void NewWindowsOwnActivation_IsNotItsOrigin()
+    {
+        // Running Chrome opens a new window (hwnd 0xBEEF) that Windows first shows on M1 and activates within 100 ms,
+        // before Tessera processes the show event. The user had clicked M2's taskbar.
+        var h = H(new Interaction(10_000, M2, InteractionSurface.Taskbar, Explorer), new Interaction(10_450, M1, InteractionSurface.Application, Chrome, 0xBEEF));
+        var r = R(h, show: 10_400, start: -3_600_000, pid: Chrome, hwnd: 0xBEEF, lastInput: 10_000);
+        Assert.Equal(M2, r.MonitorId);
+    }
+
+    [Test] public static void SimultaneousLaunches_EachGetsItsOwnOrigin()
+    {
+        // Click A on M2's taskbar at 1000, click B on M1's taskbar at 1600; A's window appears last (slow start).
+        var h = H(new Interaction(1000, M2, InteractionSurface.Taskbar, Explorer), new Interaction(1600, M1, InteractionSurface.Taskbar, Explorer));
+        Assert.Equal(M2, R(h, show: 6000, start: 1080, pid: AppA, lastInput: 1600).MonitorId);
+        Assert.Equal(M1, R(h, show: 2500, start: 1650, pid: AppB, lastInput: 1600).MonitorId);
+    }
+
+    [Test] public static void BackToBackClicks_WithinTolerance_UsesLatestBeforeStart()
+    {
+        // Two clicks 300 ms apart; process created 50 ms after the second click.
+        var h = H(new Interaction(1000, M1, InteractionSurface.Taskbar, Explorer), new Interaction(1300, M2, InteractionSurface.Taskbar, Explorer));
+        Assert.Equal(M2, R(h, show: 2000, start: 1350, pid: AppA, lastInput: 1300).MonitorId);
+    }
+
+    [Test] public static void AutomaticLaunch_NoRecentInput_NotPlaced()
+    {
+        // Updater starts by itself 60 s after the user's last input; the last interaction was M2's taskbar.
+        var h = H(new Interaction(1000, M2, InteractionSurface.Taskbar, Explorer));
+        var r = R(h, show: 61_500, start: 61_000, pid: AppA, cursor: M1, lastInput: 1000);
+        Assert.False(r.ShouldPlace); Assert.Equal(OriginSource.Automatic, r.Source);
+    }
+
+    [Test] public static void AutomaticWindowFromRunningApp_NotPlaced()
+    {
+        // Discord (running for an hour) opens a window on its own while the user is idle.
+        var h = H(new Interaction(3_000_000, M2, InteractionSurface.Application, Discord));
+        var r = R(h, show: 3_600_000, start: 0, pid: Discord, lastInput: 3_500_000);
+        Assert.False(r.ShouldPlace); Assert.Equal(OriginSource.Automatic, r.Source);
+    }
+
+    [Test] public static void SlowAppWithIdleUser_StillPlaced()
+    {
+        // User clicked Start on M2, then waited 25 s without touching anything for a slow app.
+        var h = H(new Interaction(1000, M2, InteractionSurface.StartMenu, 50));
+        Assert.Equal(M2, R(h, show: 26_000, start: 1_100, pid: AppA, lastInput: 1000).MonitorId);
+    }
+
+    [Test] public static void SignInGrace_OnlyShellLaunchesPlaced()
+    {
+        // During sign-in, autostart apps activate each other; that is not a launch origin.
+        var h = H(new Interaction(5000, M2, InteractionSurface.Application, AppA));
+        Assert.False(R(h, show: 6000, start: 5500, pid: AppB, lastInput: 5900, grace: true).ShouldPlace);
+        // But a real taskbar launch during the grace period is placed.
+        var h2 = H(new Interaction(5000, M2, InteractionSurface.Taskbar, Explorer));
+        Assert.Equal(M2, R(h2, show: 6000, start: 5100, pid: AppB, lastInput: 5000, grace: true).MonitorId);
+    }
+
+    [Test] public static void CursorMode_AlsoSkipsAutomaticLaunches()
+    {
+        var r = R(H(), show: 60_000, start: 59_500, pid: AppA, cursor: M2, lastInput: 1000, mode: PlacementMode.CursorMonitor);
+        Assert.False(r.ShouldPlace);
+    }
+
+    [Test] public static void ReusedHandle_DifferentWindowSameHandleNumber_NotConfused()
+    {
+        // An old window with handle 0x100 (on M1) became foreground long ago; a new process's window reuses 0x100.
+        var h = H(new Interaction(1000, M1, InteractionSurface.Application, Chrome, 0x100), new Interaction(50_000, M2, InteractionSurface.Taskbar, Explorer));
+        Assert.Equal(M2, R(h, show: 50_500, start: 50_100, pid: AppA, hwnd: 0x100, lastInput: 50_000).MonitorId);
+    }
+
+    [Test] public static void HistoryCollapse_DoesNotMergeDifferentWindows()
+    {
+        var h = new InteractionHistory();
+        h.Add(new Interaction(1, M1, InteractionSurface.Application, Chrome, 0x1));
+        h.Add(new Interaction(2, M1, InteractionSurface.Application, Chrome, 0x2));
+        Assert.Equal(2, h.Count);
+    }
+}

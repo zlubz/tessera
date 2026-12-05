@@ -39,6 +39,7 @@ public sealed class LaunchPlacementModule
     {
         public required nint Hwnd;
         public required int Pid;
+        public required string ClassName;
         public required string Process;
         public required string TargetId;
         public bool Moved;
@@ -47,8 +48,12 @@ public sealed class LaunchPlacementModule
         public RectI IntendedVisible;
     }
 
-    public LaunchPlacementModule(Host host, WinEventHub events, Host.Scheduler scheduler, ILog log)
+    /// <summary>Until this tick (Tessera started at sign-in), only explicit shell launches are placed.</summary>
+    private readonly long _graceUntil;
+
+    public LaunchPlacementModule(Host host, WinEventHub events, Host.Scheduler scheduler, ILog log, bool startedAtSignIn)
     {
+        _graceUntil = startedAtSignIn ? Environment.TickCount64 + 60_000 : 0;
         _host = host;
         _events = events;
         _scheduler = scheduler;
@@ -92,7 +97,7 @@ public sealed class LaunchPlacementModule
             : MonitorProvider.MonitorIdOfWindow(hwnd);
         if (monitor is null) return;
         long tick = ProcessInfo.WidenTick(eventTime);
-        _history.Add(new Interaction(tick, monitor, surface, pid));
+        _history.Add(new Interaction(tick, monitor, surface, pid, hwnd));
         if (_log.IsEnabled(LogLevel.Debug)) _log.Debug($"interaction: {surface} on {monitor} ({proc}/{cls})");
     }
 
@@ -100,7 +105,7 @@ public sealed class LaunchPlacementModule
 
     private void OnMoveSizeStart(nint hwnd)
     {
-        if (_active.TryGetValue(hwnd, out var c)) c.UserInteracted = true;
+        if (_active.TryGetValue(hwnd, out var c) && c.Pid == Native.ProcessIdOf(hwnd)) c.UserInteracted = true;
     }
 
     private void OnWindowShown(nint hwnd, uint eventTime)
@@ -146,7 +151,17 @@ public sealed class LaunchPlacementModule
 
         string cursorMon = MonitorProvider.MonitorIdOfPoint(Native.CursorPos()) ?? _host.Monitors.Primary?.Id ?? "";
         var options = _settings.ToOriginOptions();
-        var query = new OriginQuery { ShowTick = showTick, ProcessStartTick = startTick, ProcessId = pid, CursorMonitorId = cursorMon };
+        uint? lastInput = Native.LastInputTime();
+        var query = new OriginQuery
+        {
+            ShowTick = showTick,
+            ProcessStartTick = startTick,
+            ProcessId = pid,
+            CursorMonitorId = cursorMon,
+            WindowHandle = hwnd,
+            LastInputTick = lastInput is uint li ? ProcessInfo.WidenTick(li) : null,
+            StartupGrace = Environment.TickCount64 < _graceUntil,
+        };
         var result = OriginResolver.Resolve(query, _history, options);
         if (result.Source == OriginSource.Cursor && options.Mode == PlacementMode.LaunchOrigin)
         {
@@ -156,12 +171,13 @@ public sealed class LaunchPlacementModule
         }
         if (!result.ShouldPlace)
         {
-            _log.Debug($"no placement for {proc}: {result.Reason}");
+            if (result.Source == OriginSource.Automatic) _log.Info($"{proc} ({cls}) left where it opened: {result.Reason}.");
+            else _log.Debug($"no placement for {proc}: {result.Reason}");
             return;
         }
 
         string? current = MonitorProvider.MonitorIdOfWindow(hwnd);
-        var cand = new Candidate { Hwnd = hwnd, Pid = pid, Process = proc, TargetId = result.MonitorId! };
+        var cand = new Candidate { Hwnd = hwnd, Pid = pid, ClassName = cls, Process = proc, TargetId = result.MonitorId! };
         _active[hwnd] = cand;
 
         if (current == result.MonitorId)
@@ -183,7 +199,7 @@ public sealed class LaunchPlacementModule
         }
         else
         {
-            _scheduler.After(FinalVerifyDelayMs, () => _active.Remove(hwnd));
+            _scheduler.After(FinalVerifyDelayMs, () => { if (_active.TryGetValue(hwnd, out var cur) && ReferenceEquals(cur, cand)) _active.Remove(hwnd); });
         }
     }
 
@@ -279,10 +295,14 @@ public sealed class LaunchPlacementModule
     private static bool Denied() => Marshal.GetLastPInvokeError() == Native.ERROR_ACCESS_DENIED;
 
     /// <summary>After the DPI change settles, make sure the window is fully inside the target work area at the intended spot.</summary>
+    /// <summary>The handle still refers to the same window (handles can be reused after a window is destroyed).</summary>
+    private static bool StillSameWindow(Candidate c) =>
+        Native.IsWindow(c.Hwnd) && Native.ProcessIdOf(c.Hwnd) == c.Pid && Native.GetClassNameOf(c.Hwnd) == c.ClassName;
+
     private void Fit(Candidate c)
     {
         nint hwnd = c.Hwnd;
-        if (!Native.IsWindow(hwnd) || c.UserInteracted || Native.IsZoomed(hwnd) || Native.IsIconic(hwnd)) return;
+        if (!StillSameWindow(c) || c.UserInteracted || Native.IsZoomed(hwnd) || Native.IsIconic(hwnd)) return;
         var target = _host.Monitors.ById(c.TargetId);
         if (target is null || !Native.GetWindowRect(hwnd, out var wr)) return;
         var windowRect = wr.ToRectI();
@@ -308,7 +328,7 @@ public sealed class LaunchPlacementModule
         nint hwnd = c.Hwnd;
         try
         {
-            if (!Native.IsWindow(hwnd) || c.UserInteracted || !_enabled || !_hooked) return;
+            if (!StillSameWindow(c) || c.UserInteracted || !_enabled || !_hooked) return;
             if (Native.IsIconic(hwnd)) return;
             string? now = MonitorProvider.MonitorIdOfWindow(hwnd);
             if (now == c.TargetId || c.Reasserts >= 1) return;
@@ -319,7 +339,7 @@ public sealed class LaunchPlacementModule
         }
         finally
         {
-            if (final) _active.Remove(hwnd);
+            if (final && _active.TryGetValue(hwnd, out var cur) && ReferenceEquals(cur, c)) _active.Remove(hwnd);
         }
     }
 

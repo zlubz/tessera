@@ -202,7 +202,7 @@ public partial class MainWindow : Window
 
     private void RefreshDiagnostics()
     {
-        try { DiagnosticsText.Text = DiagnosticsFormatter.ToText(DiagnosticsCollector.Collect(_vm.Model)); }
+        try { DiagnosticsText.Text = DiagnosticsCollector.Redact(DiagnosticsFormatter.ToText(DiagnosticsCollector.Collect(_vm.Model))); }
         catch (Exception ex) { DiagnosticsText.Text = "Could not collect diagnostics: " + ex; }
     }
 

@@ -20,7 +20,25 @@ public sealed class RecoveryJournalDocument
     public int ProcessId { get; set; }
     public DateTime StartedUtc { get; set; }
     public bool CleanExit { get; set; }
+    /// <summary>"running" while alive; "clean" after an orderly exit; "crash" when the crash handler ran.</summary>
+    public string ExitState { get; set; } = "running";
+    /// <summary>Why it exited: user-exit, installer, sign-out, … or the exception type for a crash.</summary>
+    public string ExitDetail { get; set; } = "";
+    public DateTime? ExitedUtc { get; set; }
     public List<RecoveryEntry> Entries { get; set; } = new();
+}
+
+/// <summary>How the previous run ended.</summary>
+public enum PreviousExit
+{
+    /// <summary>No previous run recorded (first start).</summary>
+    None,
+    /// <summary>Orderly exit: user chose Exit, installer/uninstaller stopped it, Windows signed out.</summary>
+    Clean,
+    /// <summary>Unexpected error; the crash handler recorded it before the process died.</summary>
+    Crashed,
+    /// <summary>Ended without any chance to record it: Task Manager "End task", power loss, or a fatal fault.</summary>
+    Terminated,
 }
 
 /// <summary>
@@ -47,7 +65,17 @@ public sealed class RecoveryJournal
     /// <summary>Registers the undo action for a kind. Returns true when the change was undone (or is already gone).</summary>
     public void RegisterHandler(string kind, Func<RecoveryEntry, bool> undo) => _handlers[kind] = undo;
 
-    public sealed record StartupResult(bool PreviousRunCrashed, int EntriesFound, int EntriesUndone, int EntriesFailed);
+    public sealed record StartupResult(PreviousExit PreviousExit, string PreviousDetail, int EntriesFound, int EntriesUndone, int EntriesFailed)
+    {
+        /// <summary>True when the previous run did not exit in an orderly way (crash or termination).</summary>
+        public bool PreviousRunUnclean => PreviousExit is PreviousExit.Crashed or PreviousExit.Terminated;
+    }
+
+    public static PreviousExit Classify(RecoveryJournalDocument? d) =>
+        d is null ? PreviousExit.None
+        : d.CleanExit ? PreviousExit.Clean
+        : d.ExitState == "crash" ? PreviousExit.Crashed
+        : PreviousExit.Terminated;
 
     /// <summary>Checks the previous run, undoes leftovers, then marks this run as started.</summary>
     public StartupResult BeginSession(int processId)
@@ -55,18 +83,24 @@ public sealed class RecoveryJournal
         lock (_gate)
         {
             var previous = ReadDocument();
-            var result = new StartupResult(false, 0, 0, 0);
-            if (previous is not null && !previous.CleanExit)
+            var kind = Classify(previous);
+            var result = new StartupResult(kind, previous?.ExitDetail ?? "", 0, 0, 0);
+            if (previous is not null && result.PreviousRunUnclean)
             {
                 int undone = 0, failed = 0;
                 for (int i = previous.Entries.Count - 1; i >= 0; i--)
                 {
                     if (Undo(previous.Entries[i])) undone++; else failed++;
                 }
-                result = new StartupResult(true, previous.Entries.Count, undone, failed);
-                _log.Warn($"Previous run (pid {previous.ProcessId}) did not exit cleanly; undid {undone}/{previous.Entries.Count} journaled changes ({failed} failed).");
+                result = result with { EntriesFound = previous.Entries.Count, EntriesUndone = undone, EntriesFailed = failed };
+                string how = kind == PreviousExit.Crashed ? $"crashed ({previous.ExitDetail})" : "was terminated (Task Manager, power loss or a fatal fault)";
+                _log.Warn($"Previous run (pid {previous.ProcessId}) {how}; undid {undone}/{previous.Entries.Count} journaled changes ({failed} failed).");
             }
-            _doc = new RecoveryJournalDocument { ProcessId = processId, StartedUtc = DateTime.UtcNow, CleanExit = false };
+            else if (kind == PreviousExit.Clean && previous is not null)
+            {
+                _log.Info($"Previous run exited normally ({previous.ExitDetail}).");
+            }
+            _doc = new RecoveryJournalDocument { ProcessId = processId, StartedUtc = DateTime.UtcNow, CleanExit = false, ExitState = "running" };
             Persist();
             return result;
         }
@@ -78,17 +112,16 @@ public sealed class RecoveryJournal
         lock (_gate)
         {
             var previous = ReadDocument();
-            if (previous is null || previous.Entries.Count == 0) return new(false, 0, 0, 0);
-            bool crashed = !previous.CleanExit;
+            var kind = Classify(previous);
+            if (previous is null || previous.Entries.Count == 0) return new(kind, previous?.ExitDetail ?? "", 0, 0, 0);
             int total = previous.Entries.Count;
             int undone = 0, failed = 0;
             for (int i = previous.Entries.Count - 1; i >= 0; i--)
                 if (Undo(previous.Entries[i])) undone++; else failed++;
             previous.Entries.Clear();
-            previous.CleanExit = true;
-            _doc = previous;
+            _doc = previous; // keep the exit classification; only the entries are consumed
             Persist();
-            return new(crashed, total, undone, failed);
+            return new(kind, previous.ExitDetail, total, undone, failed);
         }
     }
 
@@ -113,8 +146,8 @@ public sealed class RecoveryJournal
 
     public int Count { get { lock (_gate) return _doc.Entries.Count; } }
 
-    /// <summary>Undoes all current entries (normal shutdown) and marks the exit as clean.</summary>
-    public void EndSession()
+    /// <summary>Undoes all current entries (orderly shutdown) and records a clean exit with its reason.</summary>
+    public void EndSession(string reason = "user-exit")
     {
         lock (_gate)
         {
@@ -122,6 +155,27 @@ public sealed class RecoveryJournal
                 Undo(_doc.Entries[i]);
             _doc.Entries.Clear();
             _doc.CleanExit = true;
+            _doc.ExitState = "clean";
+            _doc.ExitDetail = reason;
+            _doc.ExitedUtc = DateTime.UtcNow;
+            Persist();
+        }
+    }
+
+    /// <summary>
+    /// Called from the crash handler: records the crash and tries to undo changes immediately (best effort). Entries
+    /// that could not be undone stay in the journal for the next start or the uninstaller.
+    /// </summary>
+    public void MarkCrashed(string detail)
+    {
+        lock (_gate)
+        {
+            for (int i = _doc.Entries.Count - 1; i >= 0; i--)
+                if (Undo(_doc.Entries[i])) _doc.Entries.RemoveAt(i);
+            _doc.CleanExit = false;
+            _doc.ExitState = "crash";
+            _doc.ExitDetail = detail;
+            _doc.ExitedUtc = DateTime.UtcNow;
             Persist();
         }
     }

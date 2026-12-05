@@ -28,4 +28,6 @@ Expected limitations from research, plus anything found in testing. Each is conf
 | KI-22 | Install | The installer is ~70 MB because the Settings window carries its own .NET runtime (so users need nothing else installed) | Self-contained WPF | Background app itself stays small (Native AOT); a smaller Settings build is possible later if a shared runtime is acceptable | GEN-09 |
 | KI-23 | Build | Only x64 builds are produced so far | CI scope | ARM64 build added in Phase 17 | — |
 | KI-24 | Tray menu | Dark-mode tray menu uses undocumented uxtheme entry points | No public API for dark Win32 menus | Guarded; falls back to light menus | GEN-01 |
+| KI-25 | Placement | Windows that open with no keyboard or mouse input in the 5 s before them are treated as automatic and left where the app put them. A launch triggered by a timer or a voice assistant is not placed | Distinguishes user launches from updaters, reminders and autostart | By design; adjustable in a later phase if needed | LAU-01 |
+| KI-26 | Recovery | Windows only restarts Tessera automatically after a crash if it had been running for at least 60 seconds | Windows Error Reporting rule | Start it from the Start menu; the crash is still recorded and recovered | GEN-18 |
 

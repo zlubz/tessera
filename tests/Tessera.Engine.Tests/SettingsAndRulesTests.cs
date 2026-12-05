@@ -178,13 +178,13 @@ public static class RecoveryJournalTests
         var j = new RecoveryJournal(path, NullLog.Instance);
         int undone = 0;
         j.RegisterHandler("x", _ => { undone++; return true; });
-        Assert.False(j.BeginSession(1).PreviousRunCrashed);
+        Assert.False(j.BeginSession(1).PreviousRunUnclean);
         j.Add("x", new() { ["k"] = "v" });
         j.EndSession();
         Assert.Equal(1, undone); // undone at normal shutdown
         var j2 = new RecoveryJournal(path, NullLog.Instance);
         j2.RegisterHandler("x", _ => { undone++; return true; });
-        Assert.False(j2.BeginSession(2).PreviousRunCrashed);
+        Assert.False(j2.BeginSession(2).PreviousRunUnclean);
         Assert.Equal(1, undone);
     }
 
@@ -200,7 +200,7 @@ public static class RecoveryJournalTests
         var j2 = new RecoveryJournal(path, NullLog.Instance);
         j2.RegisterHandler("x", e => { order.Add(e.Data["n"]); return true; });
         var res = j2.BeginSession(2);
-        Assert.True(res.PreviousRunCrashed);
+        Assert.True(res.PreviousRunUnclean);
         Assert.Equal(2, res.EntriesUndone);
         Assert.Equal("2,1", string.Join(",", order));
     }
@@ -210,7 +210,7 @@ public static class RecoveryJournalTests
         var path = TempFile();
         new RecoveryJournal(path, NullLog.Instance).BeginSession(1);
         var res = new RecoveryJournal(path, NullLog.Instance).BeginSession(2);
-        Assert.True(res.PreviousRunCrashed);
+        Assert.True(res.PreviousRunUnclean);
         Assert.Equal(0, res.EntriesFound);
     }
 
@@ -223,7 +223,7 @@ public static class RecoveryJournalTests
         var j2 = new RecoveryJournal(path, NullLog.Instance);
         j2.RegisterHandler("x", _ => true);
         var res = j2.RecoverOnly();
-        Assert.True(res.PreviousRunCrashed);
+        Assert.True(res.PreviousRunUnclean);
         Assert.Equal(1, res.EntriesUndone);
         Assert.Equal(0, new RecoveryJournal(path, NullLog.Instance).RecoverOnly().EntriesFound);
     }
@@ -236,6 +236,57 @@ public static class RecoveryJournalTests
         j.Add("unknown-kind", new());
         var res = new RecoveryJournal(path, NullLog.Instance).BeginSession(2);
         Assert.Equal(1, res.EntriesFailed);
+    }
+
+    [Test] public static void ExitKinds_AreDistinguished()
+    {
+        // First start: nothing known.
+        var path = TempFile();
+        Assert.Equal(PreviousExit.None, new RecoveryJournal(path, NullLog.Instance).BeginSession(1).PreviousExit);
+
+        // Terminated (Task Manager / power loss): the session was never closed and no crash was recorded.
+        var r = new RecoveryJournal(path, NullLog.Instance).BeginSession(2);
+        Assert.Equal(PreviousExit.Terminated, r.PreviousExit);
+
+        // Crash: the crash handler ran.
+        var j = new RecoveryJournal(path, NullLog.Instance);
+        j.BeginSession(3);
+        j.MarkCrashed("InvalidOperationException");
+        r = new RecoveryJournal(path, NullLog.Instance).BeginSession(4);
+        Assert.Equal(PreviousExit.Crashed, r.PreviousExit);
+        Assert.Equal("InvalidOperationException", r.PreviousDetail);
+
+        // Orderly exits (user, installer/uninstaller, sign-out) are clean and carry their reason.
+        foreach (var reason in new[] { "user-exit", "installer", "sign-out" })
+        {
+            var k = new RecoveryJournal(path, NullLog.Instance);
+            k.BeginSession(5);
+            k.EndSession(reason);
+            var next = new RecoveryJournal(path, NullLog.Instance).BeginSession(6);
+            Assert.Equal(PreviousExit.Clean, next.PreviousExit, reason);
+            Assert.Equal(reason, next.PreviousDetail);
+            Assert.False(next.PreviousRunUnclean);
+            new RecoveryJournal(path, NullLog.Instance).EndSession(); // tidy for the next iteration
+        }
+    }
+
+    [Test] public static void MarkCrashed_UndoesWhatItCan_KeepsTheRest()
+    {
+        var path = TempFile();
+        var j = new RecoveryJournal(path, NullLog.Instance);
+        j.RegisterHandler("ok", _ => true);
+        j.RegisterHandler("stuck", _ => false);
+        j.BeginSession(1);
+        j.Add("ok", new());
+        j.Add("stuck", new());
+        j.MarkCrashed("X");
+        Assert.Equal(1, j.Count);
+        var next = new RecoveryJournal(path, NullLog.Instance);
+        int calls = 0;
+        next.RegisterHandler("stuck", _ => { calls++; return true; });
+        var res = next.BeginSession(2);
+        Assert.Equal(PreviousExit.Crashed, res.PreviousExit);
+        Assert.Equal(1, calls);
     }
 
     [Test] public static void Remove_DeletesEntry()
@@ -289,5 +340,26 @@ public static class DiagnosticsFormatterTests
         Assert.True(t.Contains("[PRIMARY]"));
         Assert.True(t.Contains("2560x1440 @ 164.999 Hz, 150% scale"), t);
         Assert.True(t.Contains("Portrait"));
+    }
+}
+
+public static class PrivacyTests
+{
+    [Test] public static void Redacts_ProfilePath_UserName_Machine()
+    {
+        string text = @"Settings: C:\Users\Zee\AppData\Roaming\Tessera\settings.json; other D:\Users\zee\x; json ""C:\\Users\\Zee\\AppData""; host ZEE-DESKTOP crashed";
+        var r = Diagnostics.Privacy.Redact(text, @"C:\Users\Zee", "Zee", "ZEE-DESKTOP");
+        Assert.False(r.Contains("Zee", StringComparison.OrdinalIgnoreCase), r);
+        Assert.True(r.Contains(@"%USERPROFILE%\AppData\Roaming"), r);
+        Assert.True(r.Contains(@"D:\Users\<user>\x"), r);
+        Assert.True(r.Contains("<computer>"), r);
+    }
+
+    [Test] public static void ShortOrCommonWords_NotMangled()
+    {
+        // A user named "app" must not turn every "app" in the text into <user>; only path segments are replaced.
+        var r = Diagnostics.Privacy.Redact(@"the app opened C:\Users\app\file", @"C:\Users\app", "app", null);
+        Assert.True(r.StartsWith("the app opened"), r);
+        Assert.True(r.Contains("%USERPROFILE%"), r);
     }
 }

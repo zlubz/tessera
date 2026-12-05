@@ -23,6 +23,10 @@ public static class DiagnosticsCollector
         "Rainmeter", "Wallpaper64", "wallpaper32", "lively", "TaskbarX", "Nilesoft.Shell", "OpenShellMenu", "StartMenu",
     };
 
+    /// <summary>Replaces the user-profile path, user name and computer name with placeholders.</summary>
+    public static string Redact(string text) =>
+        Privacy.Redact(text, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.UserName, Environment.MachineName);
+
     public static DiagnosticsReport Collect(TesseraSettings? settings = null)
     {
         var r = new DiagnosticsReport { TesseraVersion = AppPaths.Version, GeneratedUtc = DateTime.UtcNow };
@@ -40,8 +44,8 @@ public static class DiagnosticsCollector
             {
                 CoreRunning = CoreLink.IsRunning,
                 AutostartEnabled = Autostart.IsEnabled(),
-                SettingsPath = AppPaths.SettingsFile,
-                LogPath = AppPaths.LogDir,
+                SettingsPath = Redact(AppPaths.SettingsFile),
+                LogPath = Redact(AppPaths.LogDir),
                 LaunchPlacementEnabled = settings is { Enabled: true, LaunchPlacement.Enabled: true },
                 LaunchPlacementMode = settings?.LaunchPlacement.Mode.ToString() ?? "",
             };
@@ -168,14 +172,18 @@ public static class DiagnosticsCollector
         Directory.CreateDirectory(directory);
         var zipPath = Path.Combine(directory, $"Tessera-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
         using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
-        AddText(zip, "report.txt", DiagnosticsFormatter.ToText(report));
-        AddText(zip, "report.json", JsonSerializer.Serialize(report, TesseraJsonContext.Default.DiagnosticsReport));
-        AddFileIfExists(zip, AppPaths.SettingsFile, "settings.json");
-        AddFileIfExists(zip, AppPaths.RecoveryJournalFile, "recovery-journal.json");
+        AddText(zip, "report.txt", Redact(DiagnosticsFormatter.ToText(report)));
+        AddText(zip, "report.json", Redact(JsonSerializer.Serialize(report, TesseraJsonContext.Default.DiagnosticsReport)));
+        AddText(zip, "PRIVACY.txt",
+            "This report contains: Windows version, display hardware and layout, taskbar settings, Tessera settings and logs.\n" +
+            "It does not contain window titles, document names, command-line arguments, or your user name / computer name\n" +
+            "(replaced by %USERPROFILE%, <user>, <computer>). Logs name the apps (process names) whose windows Tessera handled.\n");
+        AddSettings(zip);
+        AddRedactedFileIfExists(zip, AppPaths.RecoveryJournalFile, "recovery-journal.json");
         if (Directory.Exists(AppPaths.LogDir))
         {
             foreach (var f in Directory.GetFiles(AppPaths.LogDir, "*.log").OrderByDescending(File.GetLastWriteTimeUtc).Take(5))
-                AddFileIfExists(zip, f, "logs/" + Path.GetFileName(f));
+                AddRedactedFileIfExists(zip, f, "logs/" + Path.GetFileName(f));
         }
         return zipPath;
     }
@@ -187,16 +195,33 @@ public static class DiagnosticsCollector
         w.Write(text);
     }
 
-    private static void AddFileIfExists(ZipArchive zip, string path, string name)
+    /// <summary>Settings with exclusion-rule title fragments redacted (they are text the user typed from window titles).</summary>
+    private static void AddSettings(ZipArchive zip)
+    {
+        try
+        {
+            if (!File.Exists(AppPaths.SettingsFile)) return;
+            var s = SettingsStore.Deserialize(File.ReadAllText(AppPaths.SettingsFile));
+            if (s is null) { AddRedactedFileIfExists(zip, AppPaths.SettingsFile, "settings.json"); return; }
+            foreach (var r in s.LaunchPlacement.Exclusions)
+                if (!string.IsNullOrEmpty(r.TitleContains)) r.TitleContains = $"<redacted, {r.TitleContains.Length} chars>";
+            AddText(zip, "settings.json", Redact(SettingsStore.Serialize(s)));
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            AddText(zip, "settings.json", "(unreadable: " + ex.GetType().Name + ")");
+        }
+    }
+
+    private static void AddRedactedFileIfExists(ZipArchive zip, string path, string name)
     {
         if (!File.Exists(path)) return;
         try
         {
-            // Copy with sharing so a log that is being written can still be read.
+            // Read with sharing so a log that is being written can still be read.
             using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var e = zip.CreateEntry(name, CompressionLevel.Optimal);
-            using var dst = e.Open();
-            src.CopyTo(dst);
+            using var reader = new StreamReader(src);
+            AddText(zip, name, Redact(reader.ReadToEnd()));
         }
         catch (IOException) { }
     }

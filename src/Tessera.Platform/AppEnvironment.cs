@@ -65,6 +65,10 @@ public static class CoreLink
         Exit = 2,
         OpenSettings = 3,
         CreateDiagnostics = 4,
+        /// <summary>Exit requested by the installer or uninstaller (recorded as a clean "installer" exit).</summary>
+        ExitForInstaller = 5,
+        /// <summary>Test hook: crash on purpose so crash recovery can be verified (Tessera.Core --simulate-crash).</summary>
+        SimulateCrash = 99,
     }
 
     public static nint FindCore() => Native.FindWindow(HostWindowClass, null);
@@ -80,9 +84,9 @@ public static class CoreLink
     }
 
     /// <summary>Asks Core to exit and waits for its window to disappear.</summary>
-    public static bool RequestExitAndWait(int timeoutMs)
+    public static bool RequestExitAndWait(int timeoutMs, Command command = Command.Exit)
     {
-        if (!Send(Command.Exit)) return true;
+        if (!Send(command)) return true;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < timeoutMs)
         {

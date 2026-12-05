@@ -471,6 +471,20 @@ public static unsafe partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool DestroyIcon(nint hIcon);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+    /// <summary>Last keyboard/mouse input on the GetTickCount clock (32-bit), or null.</summary>
+    public static uint? LastInputTime()
+    {
+        var li = new LASTINPUTINFO { cbSize = (uint)sizeof(LASTINPUTINFO) };
+        return GetLastInputInfo(ref li) ? li.dwTime : null;
+    }
+
     // ---- shell32 ----
     [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW")]
     [return: MarshalAs(UnmanagedType.Bool)]

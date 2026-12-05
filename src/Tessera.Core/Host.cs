@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Tessera.Engine;
 using Tessera.Engine.Logging;
 using Tessera.Engine.Recovery;
+using PreviousExit = Tessera.Engine.Recovery.PreviousExit;
 using Tessera.Engine.Settings;
 using Tessera.Platform;
 
@@ -18,6 +19,7 @@ public sealed unsafe class Host
 
     private readonly FileLog _log;
     private readonly bool _restarted;
+    private readonly bool _autostart;
     private readonly SettingsStore _store;
     private readonly RecoveryJournal _journal;
     private readonly Scheduler _scheduler;
@@ -32,15 +34,18 @@ public sealed unsafe class Host
     private bool _cleanedUp;
 
     public TesseraSettings Settings { get; private set; }
+    public PreviousExit PreviousExit { get; private set; }
+    private string _exitReason = "user-exit";
     public MonitorLayout Monitors { get; private set; } = new(Array.Empty<MonitorSnapshot>());
     public ILog Log => _log;
     public nint Hwnd => _hwnd;
 
-    public Host(FileLog log, bool restarted)
+    public Host(FileLog log, bool restarted, bool autostart)
     {
         s_instance = this;
         _log = log;
         _restarted = restarted;
+        _autostart = autostart;
         _store = new SettingsStore(AppPaths.SettingsFile, log);
         _journal = new RecoveryJournal(AppPaths.RecoveryJournalFile, log);
         _scheduler = new Scheduler(this);
@@ -59,8 +64,10 @@ public sealed unsafe class Host
 
         RecoveryHandlers.Register(_journal, _log);
         var rec = _journal.BeginSession(Environment.ProcessId);
-        if (rec.PreviousRunCrashed)
-            _log.Warn($"Recovered from an unclean previous exit ({rec.EntriesUndone} change(s) undone, {rec.EntriesFailed} failed).");
+        PreviousExit = rec.PreviousExit;
+        if (rec.PreviousRunUnclean)
+            _log.Warn($"Previous exit: {rec.PreviousExit}{(rec.PreviousDetail.Length > 0 ? " (" + rec.PreviousDetail + ")" : "")}; " +
+                      $"{rec.EntriesUndone} change(s) undone, {rec.EntriesFailed} failed{(_restarted ? "; restarted automatically by Windows" : "")}.");
 
         CreateHostWindow();
         RefreshMonitors("startup");
@@ -72,7 +79,7 @@ public sealed unsafe class Host
         _events.Foreground += OnForeground;
         _events.Start();
 
-        _placement = new LaunchPlacementModule(this, _events, _scheduler, _log);
+        _placement = new LaunchPlacementModule(this, _events, _scheduler, _log, startedAtSignIn: _autostart);
         ApplySettings();
 
         _log.Info($"Started in {sw.ElapsedMilliseconds} ms.");
@@ -191,7 +198,11 @@ public sealed unsafe class Host
         catch (Exception ex) { _log.Error("Autostart change failed: " + ex.Message); }
     }
 
-    public void Exit() => Native.DestroyWindow(_hwnd);
+    public void Exit(string reason = "user-exit")
+    {
+        _exitReason = reason;
+        Native.DestroyWindow(_hwnd);
+    }
 
     // ---------- window ----------
 
@@ -241,7 +252,12 @@ public sealed unsafe class Host
             switch ((CoreLink.Command)(uint)wParam)
             {
                 case CoreLink.Command.ReloadSettings: ReloadSettings(); break;
-                case CoreLink.Command.Exit: _log.Info("Exit requested by another process."); Exit(); break;
+                case CoreLink.Command.Exit: _log.Info("Exit requested by another process."); Exit("exit-command"); break;
+                case CoreLink.Command.ExitForInstaller: _log.Info("Exit requested by the installer/uninstaller."); Exit("installer"); break;
+                case CoreLink.Command.SimulateCrash:
+                    _log.Warn("Simulated crash requested (test hook).");
+                    new Thread(() => throw new InvalidOperationException("Simulated crash (Tessera.Core --simulate-crash)")) { IsBackground = true }.Start();
+                    break;
                 case CoreLink.Command.OpenSettings: OpenSettingsApp(); break;
                 case CoreLink.Command.CreateDiagnostics: CreateDiagnostics(); break;
             }
@@ -278,7 +294,7 @@ public sealed unsafe class Host
             case Native.WM_QUERYENDSESSION:
                 return 1;
             case Native.WM_ENDSESSION:
-                if (wParam != 0) { _log.Info("Windows is signing out / shutting down."); Shutdown(); }
+                if (wParam != 0) { _log.Info("Windows is signing out / shutting down."); _exitReason = "sign-out"; Shutdown(); }
                 return 0;
             case Native.WM_DESTROY:
                 Native.PostQuitMessage(0);
@@ -296,18 +312,23 @@ public sealed unsafe class Host
         try { _placement?.Configure(false, false, Settings.LaunchPlacement); } catch { }
         try { _events.Stop(); } catch { }
         try { _tray?.Remove(); } catch { }
-        try { _journal.EndSession(); } catch { }
+        try { _journal.EndSession(_exitReason); } catch { }
         Native.UnregisterApplicationRestart();
-        _log.Info("Tessera.Core stopped cleanly.");
+        _log.Info($"Tessera.Core stopped cleanly ({_exitReason}).");
     }
 
-    /// <summary>Best effort on a crash: leave no ghost tray icon and no hooks. The journal is deliberately not closed.</summary>
-    public void EmergencyCleanup()
+    /// <summary>
+    /// Best effort on a crash: remove hooks and the tray icon, undo journaled changes, and record the crash so the next
+    /// start can tell it apart from a Task Manager termination. Windows then restarts Tessera (RegisterApplicationRestart)
+    /// if it had been running for at least 60 seconds.
+    /// </summary>
+    public void EmergencyCleanup(string detail = "unknown")
     {
         if (_cleanedUp) return;
         _cleanedUp = true;
         try { _events.Stop(); } catch { }
         try { _tray?.Remove(); } catch { }
+        try { _journal.MarkCrashed(detail); } catch { }
     }
 
     // ---------- scheduler ----------
