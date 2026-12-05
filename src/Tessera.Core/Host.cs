@@ -166,8 +166,8 @@ public sealed unsafe class Host
             {
                 try
                 {
-                    if (p.WaitForExit(15_000))
-                        _log.Warn($"Settings (pid {pid}) exited after start with code {p.ExitCode}. See settings.log in the log folder.");
+                    if (p.WaitForExit(15_000) && p.ExitCode != 0)
+                        _log.Warn($"Settings (pid {pid}) failed shortly after start (exit code {p.ExitCode}). See settings.log in the log folder.");
                 }
                 catch { }
                 finally { p.Dispose(); }

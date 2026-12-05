@@ -10,7 +10,12 @@
     <ApplicationIcon>..\..\assets\tessera.ico</ApplicationIcon>
     <!-- WPF0001: Fluent ThemeMode is marked experimental in .NET 9/10. -->
     <NoWarn>$(NoWarn);WPF0001;CA1416</NoWarn>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!--
+      Do NOT enable InvariantGlobalization here: WPF bindings resolve the UI culture (XmlLanguage -> CultureInfo) and
+      throw "Cannot find non-neutral culture related to 'en-us'" in invariant mode, so the window never opens
+      (Phase 1 Batch 1, step 5). Tessera.Core/Setup/Uninstall are not WPF and keep invariant mode.
+    -->
+    <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="..\..\assets\tessera-256.png" Link="Assets\tessera-256.png" />
