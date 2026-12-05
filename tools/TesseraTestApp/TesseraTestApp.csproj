@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only Win32 app that reproduces real-world launch behaviours for Phase 1 checklists. Not shipped in the installer. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(TesseraTfm)</TargetFramework>
+    <AssemblyName>TesseraTestApp</AssemblyName>
+    <RootNamespace>TesseraTestApp</RootNamespace>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- No DPI awareness in the manifest: the app sets it at runtime from the command line. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TesseraPortableCheck)' != 'true'">
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Tessera.Platform\Tessera.Platform.csproj" />
+  </ItemGroup>
+</Project>

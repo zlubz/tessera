@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Per-user installer. CI places payload.zip (Core + Settings + Uninstall) next to this project before publishing. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(TesseraTfm)</TargetFramework>
+    <AssemblyName>TesseraSetup</AssemblyName>
+    <RootNamespace>Tessera.Setup</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\tessera.ico</ApplicationIcon>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TesseraPortableCheck)' != 'true'">
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Uninstall\**" />
+    <EmbeddedResource Include="..\..\assets\tessera.ico" LogicalName="tessera.ico" />
+    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" Condition="Exists('payload.zip')" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tessera.Platform\Tessera.Platform.csproj" />
+  </ItemGroup>
+</Project>

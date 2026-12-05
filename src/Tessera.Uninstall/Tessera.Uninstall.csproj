@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Uninstaller, shipped inside the install folder and registered in Settings > Apps. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(TesseraTfm)</TargetFramework>
+    <AssemblyName>Tessera.Uninstall</AssemblyName>
+    <RootNamespace>Tessera.Setup</RootNamespace>
+    <ApplicationManifest>..\Tessera.Setup\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\tessera.ico</ApplicationIcon>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TesseraPortableCheck)' != 'true'">
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Tessera.Setup\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\assets\tessera.ico" LogicalName="tessera.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tessera.Platform\Tessera.Platform.csproj" />
+  </ItemGroup>
+</Project>

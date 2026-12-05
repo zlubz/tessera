@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- On-demand settings window: WPF with the built-in Windows 11 (Fluent) theme. Exits when closed. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Tessera.Settings</RootNamespace>
+    <AssemblyName>Tessera.Settings</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\tessera.ico</ApplicationIcon>
+    <!-- WPF0001: Fluent ThemeMode is marked experimental in .NET 9/10. -->
+    <NoWarn>$(NoWarn);WPF0001;CA1416</NoWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\..\assets\tessera-256.png" Link="Assets\tessera-256.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tessera.Engine\Tessera.Engine.csproj" />
+    <ProjectReference Include="..\Tessera.Platform\Tessera.Platform.csproj" />
+  </ItemGroup>
+</Project>

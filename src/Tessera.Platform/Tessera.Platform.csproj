@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Windows interop shared by Core, Settings and the installer. Source-generated P/Invoke only (AOT-safe). -->
+  <PropertyGroup>
+    <TargetFramework>$(TesseraTfm)</TargetFramework>
+    <RootNamespace>Tessera.Platform</RootNamespace>
+    <IsAotCompatible Condition="'$(TesseraPortableCheck)' != 'true'">true</IsAotCompatible>
+    <IsTrimmable Condition="'$(TesseraPortableCheck)' != 'true'">true</IsTrimmable>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tessera.Engine\Tessera.Engine.csproj" />
+  </ItemGroup>
+</Project>

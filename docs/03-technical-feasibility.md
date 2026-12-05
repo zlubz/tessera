@@ -75,6 +75,7 @@ A small borderless tool window (our tray strip) is positioned beside the clock r
 | Classic context menu | HKCU CLSID override | Toggle hidden |
 | Process command line | `NtQueryInformationProcess(ProcessCommandLineInformation)` | Filter by filename only |
 | Tray relay | `Shell_TrayWnd` class lookup order | Diagnostics-only mode |
+| Dark tray menu (Phase 1) | uxtheme ordinals 135/136 (`SetPreferredAppMode`, `FlushMenuThemes`) | Light menus |
 | Native pins | Taskband registry/folder layout | Our own pins only |
 
 Every undocumented call sits behind a capability probe at startup, and failures are logged and surfaced in Settings → Diagnostics. **No undocumented call can crash the core process.** Each is wrapped and runs with a timeout where it is cross-process.

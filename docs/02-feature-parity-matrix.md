@@ -1,6 +1,8 @@
 # 02 — Feature parity matrix
 
-Every publicly documented DisplayFusion Pro capability, one row each. **Status is "Not started" for every row until a phase is verified by the owner.**
+Every publicly documented DisplayFusion Pro capability, one row each. This matrix is the authoritative tracker.
+
+Status values: `Not started` → `Implemented (untested)` → `Verified` (only after the owner's test report) · `Partial` · `Documented limitation` · `N/A`. **No row is Verified yet.**
 
 ### Legend
 
@@ -20,19 +22,19 @@ Every publicly documented DisplayFusion Pro capability, one row each. **Status i
 
 | ID | Feature | DF | Implementation approach | API | Admin | Risk | Ph | Acceptance criteria | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| LAU-01 | New app windows open on the monitor they were launched from (taskbar, Start, Explorer window, desktop, Run, Search, jump list) | Pro ("move newly opened windows to current monitor") | WinEvent `EVENT_OBJECT_SHOW`/`UNCLOAKED` out of context; launch origin = latest user interaction before process creation (or window show) from a foreground history; parent-process window as another signal (ADR-0003) | D | No | M | 1 | ≥95 % correct monitor across the 20-app test matrix × 3 launch surfaces × 2 monitors; AC-LAT measured from first show | Not started |
-| LAU-02 | Cursor monitor as fallback when origin unknown | Pro | `GetCursorPos` → `MonitorFromPoint` | D | No | L | 1 | With history disabled, 100 % land on the cursor monitor | Not started |
-| LAU-03 | Option: only move windows launched from Start Menu | Pro | Origin classifier tags `StartMenuExperienceHost`/`SearchHost` foreground | D/X | No | M | 1 | With the option on, taskbar and Explorer launches are not moved and Start launches are | Not started |
-| LAU-04 | Maximized windows open maximized on the target monitor | — (implied) | `SetWindowPlacement` with normal rect on target + `SW_SHOWMAXIMIZED` | D | No | L | 1 | Maximized state preserved; fills the target work area; no restore flash longer than 1 frame in 90 % of runs | Not started |
-| LAU-05 | Correct size across mixed DPI/resolution (PMv2, system-aware, unaware apps) | — | Move then re-fit: move to target origin, let `WM_DPICHANGED` resize, then clamp to work area | D | No | M | 1 | AC-GEO; the window is never larger than the target work area | Not started |
-| LAU-06 | Never move pre-existing windows; one placement per window | — | Seen-window set; at most 1 re-assert within 750 ms if the app moves itself back | D | No | L | 1 | 0 moves of windows that existed before launch, over a 1 h soak | Not started |
-| LAU-07 | Per-app exclusion ("ignore moving new windows") | Free (compat) | Rule engine by process, class and title | D | No | L | 1 | Excluded app never moved | Not started |
+| LAU-01 | New app windows open on the monitor they were launched from (taskbar, Start, Explorer window, desktop, Run, Search, jump list) | Pro ("move newly opened windows to current monitor") | WinEvent `EVENT_OBJECT_SHOW`/`UNCLOAKED` out of context; launch origin = latest user interaction before process creation (or window show) from a foreground history; parent-process window as another signal (ADR-0003) | D | No | M | 1 | ≥95 % correct monitor across the 20-app test matrix × 3 launch surfaces × 2 monitors; AC-LAT measured from first show | Implemented (untested) |
+| LAU-02 | Cursor monitor as fallback when origin unknown | Pro | `GetCursorPos` → `MonitorFromPoint` | D | No | L | 1 | With history disabled, 100 % land on the cursor monitor | Implemented (untested) |
+| LAU-03 | Option: only move windows launched from Start Menu | Pro | Origin classifier tags `StartMenuExperienceHost`/`SearchHost` foreground | D/X | No | M | 1 | With the option on, taskbar and Explorer launches are not moved and Start launches are | Implemented (untested) |
+| LAU-04 | Maximized windows open maximized on the target monitor | — (implied) | `SetWindowPlacement` with normal rect on target + `SW_SHOWMAXIMIZED` | D | No | L | 1 | Maximized state preserved; fills the target work area; no restore flash longer than 1 frame in 90 % of runs | Implemented (untested) |
+| LAU-05 | Correct size across mixed DPI/resolution (PMv2, system-aware, unaware apps) | — | Move then re-fit: move to target origin, let `WM_DPICHANGED` resize, then clamp to work area | D | No | M | 1 | AC-GEO; the window is never larger than the target work area | Implemented (untested) |
+| LAU-06 | Never move pre-existing windows; one placement per window | — | Seen-window set; at most 1 re-assert within 750 ms if the app moves itself back | D | No | L | 1 | 0 moves of windows that existed before launch, over a 1 h soak | Implemented (untested) |
+| LAU-07 | Per-app exclusion ("ignore moving new windows") | Free (compat) | Rule engine by process, class and title | D | No | L | 1 | Excluded app never moved | Implemented (untested) |
 | LAU-08 | Child dialogs move to the parent's monitor | Pro | Owned window → owner's monitor; centre over parent | D | No | L | 5 | Dialogs of a parent on monitor 2 open on monitor 2 (10 apps) | Not started |
 | LAU-09 | Centre non-overlapping child windows over parent; option for overlapping too | Pro | Same, with overlap test | D | No | L | 5 | Matches the option on 10 apps | Not started |
 | LAU-10 | Move only modal child windows option | Pro | Owner disabled (`IsWindowEnabled(owner)==false`) heuristic | D | No | M | 5 | Modeless tool windows untouched | Not started |
-| LAU-11 | Packaged/UWP apps (cloaked `ApplicationFrameWindow`) | — | Handle `EVENT_OBJECT_UNCLOAKED`, `DWMWA_CLOAKED` | D | No | M | 1 | Calculator, Settings and Photos land on the origin monitor | Not started |
-| LAU-12 | Elevated apps | — | UIPI blocks moving them from a standard process; optional elevated helper | D | Opt | M | 1 (doc) / 17 (helper) | Limitation documented; with helper, elevated apps placed | Not started |
-| LAU-13 | Fullscreen/game windows never moved | — | Skip borderless windows covering the monitor and `QUNS_RUNNING_D3D_FULL_SCREEN` | D | No | L | 1 | AC-FS | Not started |
+| LAU-11 | Packaged/UWP apps (cloaked `ApplicationFrameWindow`) | — | Handle `EVENT_OBJECT_UNCLOAKED`, `DWMWA_CLOAKED` | D | No | M | 1 | Calculator, Settings and Photos land on the origin monitor | Implemented (untested) |
+| LAU-12 | Elevated apps | — | UIPI blocks moving them from a standard process; optional elevated helper | D | Opt | M | 1 (doc) / 17 (helper) | Limitation documented; with helper, elevated apps placed | Documented limitation (detects and logs; helper in Phase 17) |
+| LAU-13 | Fullscreen/game windows never moved | — | Skip borderless windows covering the monitor and `QUNS_RUNNING_D3D_FULL_SCREEN` | D | No | L | 1 | AC-FS | Implemented (untested) |
 | LAU-14 | Taskbar shortcuts "launch on same monitor" | Pro (taskbar) | Provided by our taskbar launcher (`SEE_MASK_HMONITOR` + placement engine) | D | No | L | 10 | 100 % for shortcuts on each taskbar | Not started |
 
 ## 2. System tray replication (owner priority #2)
@@ -49,7 +51,7 @@ Every publicly documented DisplayFusion Pro capability, one row each. **Status i
 | TRY-08 | Survive Explorer restarts | — | Detect `TaskbarCreated`/new `Shell_TrayWnd`, re-assert relay | X | No | M | 2 | After `taskkill /f /im explorer.exe` + restart, the strip recovers within 5 s | Not started |
 | TRY-09 | Fail-safe: if Tessera crashes or hangs, the Windows tray keeps working | — | Relay on its own thread with no blocking work; on crash the window is destroyed and lookups fall back to Explorer | X | No | M | 2 | Killing Tessera does not lose a single primary-tray icon; a frozen UI thread does not block `Shell_NotifyIcon` | Not started |
 | TRY-10 | Balloon/notification info (`NIF_INFO`) | Pro | Forwarded to Explorer (toasts appear natively) | D | No | L | 2 | Native toasts still appear | Not started |
-| TRY-11 | System icons (network, volume, battery, Quick Settings) | Pro (as icons) | Not notification icons in Win11; buttons that open the native flyouts | X/U | No | H | 2 (stretch) | Buttons open the flyout; *the flyout may appear on the primary monitor*, which is recorded as a limitation | Not started |
+| TRY-11 | System controls on secondary taskbars: network/Wi-Fi, volume, Bluetooth, Quick Settings, clock & date, notification centre | Pro (as icons) | **Required, not optional (owner).** Phase 2 investigates every route: native flyouts opened on the clicked monitor (shell commands, `ms-settings`/`ms-actioncenter` URIs, simulated hotkeys with the secondary taskbar focused), our own controls via documented APIs (Core Audio `IAudioEndpointVolume`, WinRT `Windows.Devices.Radios`/`WiFi`/`Bluetooth`, `Windows.Networking.Connectivity`), and native Win11 clock/notification support on secondary taskbars | X/U/D | No | H | 2 | Each control reachable from every secondary taskbar; opens or operates on the clicked monitor, or a documented Windows limitation with our own replacement control | Not started |
 | TRY-12 | Icons of elevated apps clickable | — | UIPI blocks posting; optional elevated helper | D | Opt | M | 17 | Documented; works with helper | Not started |
 | TRY-13 | Fallback "tray flyout" (chevron popup) mode | — | Popup panel if the inline strip conflicts with the taskbar layout | D | No | L | 2 | Toggle works on all secondary monitors | Not started |
 | TRY-14 | Tray position left/right on replacement taskbars; disable tray | Pro | Taskbar layout option | D | No | L | 10 | Matches the option | Not started |
@@ -118,7 +120,7 @@ Every publicly documented DisplayFusion Pro capability, one row each. **Status i
 | MON-09 | Link wallpaper, desktop icon and window position profiles plus audio devices to a monitor profile | Pro | Profile composition | D/U | No | M | 7 | All linked items applied after load | Not started |
 | MON-10 | Per-monitor DPI scaling in profiles | — (implied by "monitor settings") | `DisplayConfigSetDeviceInfo` with undocumented type | U | No | H | 4 | Works on test rig; feature-flagged off if detection fails | Not started |
 | MON-11 | Load next/previous monitor profile (alphabetical) | Pro | Functions | D | No | L | 4 | Cycles in order | Not started |
-| MON-12 | Mixed refresh rates, orientations, resolutions supported by all features | Brief | Monitor model stores physical rects, DPI, rotation and refresh; all geometry via that model | D | No | M | 1+ | AC-GEO on rig incl. portrait | Not started |
+| MON-12 | Mixed refresh rates, orientations, resolutions supported by all features | Brief | Monitor model stores physical rects, DPI, rotation and refresh; all geometry via that model | D | No | M | 1+ | AC-GEO on rig incl. portrait | Implemented (untested) |
 
 ## 7. Monitor splitting & padding
 
@@ -144,7 +146,7 @@ Every publicly documented DisplayFusion Pro capability, one row each. **Status i
 | WM-04 | Size & position tooltip while moving/resizing | Pro | Move/size events + location change + tooltip window | D | No | L | 5 | Values match actual rect | Not started |
 | WM-05 | Win+M minimizes windows on all screens | Free | Native behaviour plus enforcement option | D | No | L | 5 | All monitors minimized | Not started |
 | WM-06 | Enable/disable Aero Shake | Free | HKCU `DisallowShaking` | D | No | L | 5 | Shake disabled/enabled after toggle | Not started |
-| WM-07 | Move newly opened windows to current monitor | Pro | = LAU-01/02 | D | No | M | 1 | See LAU | Not started |
+| WM-07 | Move newly opened windows to current monitor | Pro | = LAU-01/02 | D | No | M | 1 | See LAU | Implemented (untested) |
 | WM-08 | Move child dialogs to parent window | Pro | = LAU-08..10 | D | No | L | 5 | See LAU | Not started |
 | WM-09 | Minimize to system tray | Pro | Hide window + our notify icon; hidden-window journal for crash recovery | D | No | M | 3 | Window restored from icon; restored automatically after Tessera crash | Not started |
 | WM-10 | Rollup to title bar / to icon / to "hat" | Pro | Resize to caption height, `SetWindowRgn` fallback for min-size apps; icon/hat variants as small proxy windows | D | No | M | 3 | Rollup + unroll restores exact rect on 10 apps | Not started |
@@ -369,25 +371,25 @@ Function engine (FUN-00) is Phase 3. Every function below must meet AC-GEO (when
 
 | ID | Feature | DF | Implementation approach | API | Admin | Risk | Ph | Acceptance criteria | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| GEN-01 | Tray icon & menu (wallpaper, monitor config, profiles, screen saver, audio, Task Manager, settings, about, help, exit) | Free | Core `Shell_NotifyIcon` + Win32 menu | D | No | L | 1 (base) / grows | Every item works | Not started |
-| GEN-02 | Start at login | Free | HKCU `Run` value | D | No | L | 1 | Starts after sign-in; no admin | Not started |
-| GEN-03 | Backup/restore/transfer settings | Free | Zip of JSON settings + profiles | D | No | L | 1 (backup) / 3 (UI) | Round-trip identical | Not started |
-| GEN-04 | Automatic configuration backups | Brief | Rolling 10 backups on change, atomic writes | D | No | L | 1 | Corrupt file auto-recovered from backup | Not started |
+| GEN-01 | Tray icon & menu (wallpaper, monitor config, profiles, screen saver, audio, Task Manager, settings, about, help, exit) | Free | Core `Shell_NotifyIcon` + Win32 menu | D | No | L | 1 (base) / grows | Every item works | Implemented (untested) |
+| GEN-02 | Start at login | Free | HKCU `Run` value | D | No | L | 1 | Starts after sign-in; no admin | Implemented (untested) |
+| GEN-03 | Backup/restore/transfer settings | Free | Zip of JSON settings + profiles | D | No | L | 1 (backup) / 3 (UI) | Round-trip identical | Partial (untested): automatic backups + restore defaults; export/import UI Phase 3 |
+| GEN-04 | Automatic configuration backups | Brief | Rolling 10 backups on change, atomic writes | D | No | L | 1 | Corrupt file auto-recovered from backup | Implemented (untested) |
 | GEN-05 | Desktop context menu entries | Free | HKCU `DesktopBackground\Shell` static verbs (no shell extension DLL) | D | No | L | 3 | Entries appear (classic menu / "Show more options") | Not started |
 | GEN-06 | Update notifications (stable/beta) | Free | GitHub Releases API check, opt-out | D | No | L | 17 | Notifies within 24 h of release | Not started |
 | GEN-07 | One-click update install | Pro | Per-user installer download + signature check + relaunch | D | No | M | 17 | Updates without admin | Not started |
 | GEN-08 | Languages built-in/downloadable; translator info | Free | resx localisation; community language packs | D | No | L | 17 | Language switch without reinstall | Not started |
-| GEN-09 | Silent installer options | Pro | Per-user and per-machine installers with `/quiet`; winget manifest | D | Opt | L | 17 | Silent install/uninstall exit code 0 | Not started |
+| GEN-09 | Silent installer options | Pro | Per-user and per-machine installers with `/quiet`; winget manifest | D | Opt | L | 17 | Silent install/uninstall exit code 0 | Partial (untested): per-user silent install/uninstall; per-machine/winget Phase 17 |
 | GEN-10 | ADMX/ADML templates for Group Policy | Pro | Policies in `HKLM/HKCU\Software\Policies\Tessera` override settings | D | No (read) | L | 17 | Policy values enforced and shown as locked | Not started |
-| GEN-11 | Compatibility per application (feature toggles; always/never fullscreen; process icon; title-bar offsets; alternate scroll; exclude from hooks; pause title-bar buttons while running) | Free | Rule engine shared by all modules | D | No | L | 1 (engine) / grows | Each rule honoured by each module | Not started |
-| GEN-12 | Troubleshooting: logs open/clear/export, log level, diagnostic info, copy info | Free | Rolling file logs; diagnostics bundle | D | No | L | 1 | Export produces bundle with monitor topology | Not started |
+| GEN-11 | Compatibility per application (feature toggles; always/never fullscreen; process icon; title-bar offsets; alternate scroll; exclude from hooks; pause title-bar buttons while running) | Free | Rule engine shared by all modules | D | No | L | 1 (engine) / grows | Each rule honoured by each module | Implemented (untested): rule engine + launch-placement exclusions |
+| GEN-12 | Troubleshooting: logs open/clear/export, log level, diagnostic info, copy info | Free | Rolling file logs; diagnostics bundle | D | No | L | 1 | Export produces bundle with monitor topology | Implemented (untested) |
 | GEN-13 | Internet connection (proxy) settings | Free | System/none/custom proxy for our HTTP client | D | No | L | 7 | Works through proxy | Not started |
 | GEN-14 | Advanced settings editor (hidden settings, modified-only filter, restore defaults) | Free | Generic settings grid | D | No | L | 3 | Edits persist | Not started |
-| GEN-15 | Select-application picker (running apps, browse, drag-to-select target) | Free | Window-under-cursor picker | D | No | L | 1 | Picks correct process | Not started |
+| GEN-15 | Select-application picker (running apps, browse, drag-to-select target) | Free | Window-under-cursor picker | D | No | L | 1 | Picks correct process | Implemented (untested): running-apps list; drag-to-select later |
 | GEN-16 | Support request | Free | Replaced by "Create GitHub issue" with diagnostics bundle (no account in app) | D | No | L | 17 | Opens prefilled issue | Not started |
 | GEN-17 | License keys, trials, accounts, paid tiers, site/enterprise keys | Pro | **N/A by design**: free, no accounts | N/A | — | — | — | — | N/A |
-| GEN-18 | Crash recovery | Brief | `RegisterApplicationRestart` + recovery journal (hidden windows, hidden native taskbars, clipped cursor, tray relay) restored on next start | D | No | L | 1 | After forced kill: restarts and restores all journaled state | Not started |
-| GEN-19 | Clean uninstall | Brief | Removes Run key, context-menu verbs, screen-saver registration, policy-free settings; optional keep-settings | D | No | L | 1 (basic) / 17 | Registry/AppData diff clean after uninstall | Not started |
-| GEN-20 | Low resource use | Brief | See architecture §Performance budget | D | No | M | every | Core idle: <0.1 % CPU avg / 10 min, <40 MB private bytes, 0 GPU | Not started |
+| GEN-18 | Crash recovery | Brief | `RegisterApplicationRestart` + recovery journal (hidden windows, hidden native taskbars, clipped cursor, tray relay) restored on next start | D | No | L | 1 | After forced kill: restarts and restores all journaled state | Implemented (untested) |
+| GEN-19 | Clean uninstall | Brief | Removes Run key, context-menu verbs, screen-saver registration, policy-free settings; optional keep-settings | D | No | L | 1 (basic) / 17 | Registry/AppData diff clean after uninstall | Implemented (untested): per-user uninstaller; hardening Phase 17 |
+| GEN-20 | Low resource use | Brief | See architecture §Performance budget | D | No | M | every | Core idle: <0.1 % CPU avg / 10 min, <40 MB private bytes, 0 GPU | Implemented (untested) |
 | GEN-21 | No interference with games/anti-cheat | Brief | No injection by default; fullscreen guard suspends overlays/hooks | D | No | M | every | Test with 3 anti-cheat titles (owner's library): no warnings, no FPS delta >1 % | Not started |
-| GEN-22 | Our own settings window (modern Win11 style) | Brief | WPF .NET 10 Fluent theme, on-demand process | D | No | L | 1 | Opens <1 s; closes fully (process exits) | Not started |
+| GEN-22 | Our own settings window (modern Win11 style) | Brief | WPF .NET 10 Fluent theme, on-demand process | D | No | L | 1 | Opens <1 s; closes fully (process exits) | Implemented (untested) |

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Platform-neutral logic: everything here is unit-testable on any OS. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Tessera.Engine</RootNamespace>
+    <IsAotCompatible Condition="'$(TesseraPortableCheck)' != 'true'">true</IsAotCompatible>
+    <IsTrimmable Condition="'$(TesseraPortableCheck)' != 'true'">true</IsTrimmable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tessera.Engine.Tests" />
+  </ItemGroup>
+</Project>

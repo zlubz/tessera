@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Always-running background process. Headless Win32, published with Native AOT (ADR-0001). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(TesseraTfm)</TargetFramework>
+    <RootNamespace>Tessera.Core</RootNamespace>
+    <AssemblyName>Tessera.Core</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\tessera.ico</ApplicationIcon>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+
+    <!-- Lean runtime configuration: small, quiet, no background GC thread churn. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <AutoreleasePoolSupport>false</AutoreleasePoolSupport>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TesseraPortableCheck)' != 'true'">
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\tray-light.ico" LogicalName="tray-light.ico" />
+    <EmbeddedResource Include="..\..\assets\tray-dark.ico" LogicalName="tray-dark.ico" />
+    <EmbeddedResource Include="..\..\assets\tray-paused-light.ico" LogicalName="tray-paused-light.ico" />
+    <EmbeddedResource Include="..\..\assets\tray-paused-dark.ico" LogicalName="tray-paused-dark.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tessera.Engine\Tessera.Engine.csproj" />
+    <ProjectReference Include="..\Tessera.Platform\Tessera.Platform.csproj" />
+  </ItemGroup>
+</Project>

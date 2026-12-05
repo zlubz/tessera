@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Tessera.Core/Tessera.Core.csproj" />
+    <Project Path="src/Tessera.Engine/Tessera.Engine.csproj" />
+    <Project Path="src/Tessera.Platform/Tessera.Platform.csproj" />
+    <Project Path="src/Tessera.Settings/Tessera.Settings.csproj" />
+    <Project Path="src/Tessera.Setup/Tessera.Setup.csproj" />
+    <Project Path="src/Tessera.Uninstall/Tessera.Uninstall.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Tessera.Engine.Tests/Tessera.Engine.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/TesseraTestApp/TesseraTestApp.csproj" />
+  </Folder>
+</Solution>

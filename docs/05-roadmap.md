@@ -49,6 +49,8 @@ Order rationale: the owner's two problems first (1, 2), then the shared engine e
 Notepad, Calculator (packaged), Settings (packaged), File Explorer (new window), Edge, Chrome or Firefox, VS Code, Discord, Steam, Spotify, Word or Excel, Paint, Terminal, Task Manager (elevated → expected limitation), OBS, a game launcher, Photos (packaged), 7-Zip File Manager, Tessera.TestApp ("restores saved position" mode), Tessera.TestApp ("CW_USEDEFAULT" mode).
 
 ### Manual testing checklist — Phase 1
+
+> The numbered checklist used for the owner's test run is [testing/phase-1-checklist.md](testing/phase-1-checklist.md). The outline below is the original plan.
 **Setup**
 - [ ] Record Windows version (`winver`), monitor list (resolution, scale %, refresh, orientation, which is primary).
 - [ ] Install per-user; confirm no UAC prompt.
@@ -105,6 +107,7 @@ Notepad, Calculator (packaged), Settings (packaged), File Explorer (new window),
 
 ### Deliverables
 - Feasibility spike first (1–2 days): relay self-test on the owner's build, a list of seeded vs non-seeded apps, and a click-forwarding check. **Go/no-go report before full implementation.**
+- **Owner requirement:** the secondary taskbar must feel as complete as the primary. The spike investigates each item separately and reports how it works or why not, with alternatives: hidden (overflow) icons, network/Wi-Fi, volume, Bluetooth, Quick Settings, clock & date, and third-party tray icons. None of these is treated as optional.
 - `TrayRelay` (ADR-0004), `tray-mirror` module: tray strip beside each secondary taskbar's clock, chevron fallback mode, per-icon hide/reorder, tooltips, click forwarding (v0/v3/v4 semantics), Explorer-restart recovery, forwarding watchdog, conflict detection with other shell tools.
 
 ### Exit criteria

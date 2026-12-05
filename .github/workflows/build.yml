@@ -1,0 +1,106 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      VERSION: 0.1.0
+      INFO_VERSION: 0.1.0-phase1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Unit tests (engine)
+        run: dotnet run --project tests/Tessera.Engine.Tests -c Release
+
+      - name: Build all projects (Windows targets, warnings visible)
+        run: dotnet build Tessera.slnx -c Release -p:InformationalVersion=$env:INFO_VERSION
+
+      - name: Publish Tessera.Core (Native AOT)
+        run: dotnet publish src/Tessera.Core -c Release -r win-x64 -o out/app -p:InformationalVersion=$env:INFO_VERSION
+
+      - name: Publish Tessera.Uninstall (Native AOT)
+        run: dotnet publish src/Tessera.Uninstall -c Release -r win-x64 -o out/app -p:InformationalVersion=$env:INFO_VERSION
+
+      - name: Publish Tessera.Settings (self-contained single file)
+        run: >
+          dotnet publish src/Tessera.Settings -c Release -r win-x64 --self-contained true -o out/app
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:InformationalVersion=$env:INFO_VERSION
+
+      - name: Build installer payload
+        shell: pwsh
+        run: |
+          Remove-Item out/app/*.pdb -ErrorAction SilentlyContinue
+          Copy-Item LICENSE out/app/LICENSE.txt
+          Get-ChildItem out/app | Format-Table Name, Length
+          foreach ($f in 'Tessera.Core.exe','Tessera.Settings.exe','Tessera.Uninstall.exe') {
+            if (-not (Test-Path "out/app/$f")) { throw "Missing $f" }
+          }
+          Compress-Archive -Path out/app/* -DestinationPath src/Tessera.Setup/payload.zip -Force
+
+      - name: Publish TesseraSetup (Native AOT, payload embedded)
+        run: dotnet publish src/Tessera.Setup -c Release -r win-x64 -o out/setup -p:InformationalVersion=$env:INFO_VERSION
+
+      - name: Publish TesseraTestApp
+        run: dotnet publish tools/TesseraTestApp -c Release -r win-x64 -o out/testapp -p:InformationalVersion=$env:INFO_VERSION
+
+      - name: Collect artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item out/setup/TesseraSetup.exe dist/TesseraSetup-$env:INFO_VERSION.exe
+          Compress-Archive -Path out/app/* -DestinationPath dist/Tessera-portable-$env:INFO_VERSION.zip -Force
+          Copy-Item out/testapp/TesseraTestApp.exe dist/TesseraTestApp.exe
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tessera-${{ env.INFO_VERSION }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Smoke test - silent install, verify, silent uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist/TesseraSetup-*.exe | Select-Object -First 1
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Tessera'
+          $p = Start-Process $setup.FullName -ArgumentList '/quiet' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\Tessera-setup.log"; throw "Setup exit code $($p.ExitCode)" }
+          foreach ($f in 'Tessera.Core.exe','Tessera.Settings.exe','Tessera.Uninstall.exe') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "Not installed: $f" }
+          }
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Tessera -ErrorAction SilentlyContinue).Tessera
+          if (-not $run) { throw 'Autostart entry missing' }
+          if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tessera')) { throw 'Uninstall registration missing' }
+          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'Tessera.lnk'))) { throw 'Start menu shortcut missing' }
+          Start-Sleep -Seconds 3
+          $core = Get-Process Tessera.Core -ErrorAction SilentlyContinue
+          Write-Host "Core running after install: $([bool]$core)"
+          if ($core) { Write-Host "Core private memory: $([math]::Round($core.PrivateMemorySize64/1MB,1)) MB" }
+          $p = Start-Process (Join-Path $dir 'Tessera.Core.exe') -ArgumentList '--diagnostics' -PassThru -Wait
+          Write-Host "--diagnostics exit code $($p.ExitCode)"
+          Start-Process (Join-Path $dir 'Tessera.Uninstall.exe') -ArgumentList '/quiet','/purge' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Milliseconds 500 }
+          Get-Content "$env:TEMP\Tessera-setup.log" -ErrorAction SilentlyContinue
+          if (Test-Path $dir) { throw 'Install folder not removed by uninstaller' }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Tessera -ErrorAction SilentlyContinue) { throw 'Autostart entry left behind' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tessera') { throw 'Uninstall registration left behind' }
+          if (Get-Process Tessera.Core -ErrorAction SilentlyContinue) { throw 'Tessera.Core still running after uninstall' }
+          Write-Host 'Smoke test passed.'

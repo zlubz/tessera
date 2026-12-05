@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NuGetAudit>false</NuGetAudit>
+    <Version>0.1.0</Version>
+    <InformationalVersion>0.1.0-phase1</InformationalVersion>
+    <Authors>Tessera contributors</Authors>
+    <Company>Tessera contributors</Company>
+    <Product>Tessera</Product>
+    <Copyright>Copyright (c) 2026 Tessera contributors. MIT License.</Copyright>
+    <Deterministic>true</Deterministic>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!--
+    Windows projects target net10.0-windows. On a non-Windows dev box without the Windows
+    targeting packs (e.g. an offline Linux container) set TesseraPortableCheck=true to
+    type-check them against net10.0 instead. CI always builds the real Windows targets.
+  -->
+  <PropertyGroup Condition="'$(TesseraPortableCheck)' == 'true'">
+    <TesseraTfm>net10.0</TesseraTfm>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TesseraPortableCheck)' != 'true'">
+    <TesseraTfm>net10.0-windows</TesseraTfm>
+  </PropertyGroup>
+</Project>
