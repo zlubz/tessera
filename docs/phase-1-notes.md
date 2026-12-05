@@ -58,5 +58,17 @@ Reports never contain window titles, document names or command-line arguments. T
 ## No dependencies for the user
 Tessera.Core, the installer and the uninstaller are Native AOT executables (no .NET runtime needed). The Settings window is a self-contained single file that carries its own .NET runtime. Nothing else (no .NET, Visual Studio or redistributables) has to be installed.
 
+## Owner testing: Batch 1 (build e056e70)
+
+| Step | Result | Root cause | Fix |
+|---|---|---|---|
+| 5. Settings opens from the tray | **Failed**: Settings exited before showing its window | Captured by the new CI launch test and `settings.log`: `XamlParseException: Cannot find non-neutral culture related to 'en-us'`, thrown from `BindingExpressionBase.GetCulture → XmlLanguage.GetSpecificCulture` while the main window's templates bound data. The Settings project had `InvariantGlobalization=true` (a size optimisation applied to all projects), and WPF does not support it. | Disabled for Settings only (`c3c6dba`). Core, Setup and Uninstall are not WPF and keep it. |
+
+Why CI missed it: the earlier smoke tests installed and started Tessera.Core but never launched the Settings window. Added in response:
+- **Settings startup log** (`%LOCALAPPDATA%\Tessera\logs\settings.log`): every startup stage, plus any unhandled exception, captured even before App.xaml loads (static constructor hook). A fatal error now shows a message box instead of failing silently.
+- **Core logs** when Settings exits with an error shortly after being launched.
+- **CI: Settings window test.** Launches Settings directly and through Tessera.Core. Requires a visible, on-screen, responsive main window that stays responsive, and checks single-instance behaviour. On failure it prints settings.log, tessera.log and the Windows Application event log.
+- **CI: every page test.** Opens General, Launch placement, Diagnostics and About through UI Automation, checks each page's content is visible and the app stays responsive, screenshots each page (`ci-screenshots` artifact), and fails if settings.log contains a FATAL entry.
+
 ## Not in Phase 1 (tracked in the matrix)
 Child-dialog-to-parent placement (LAU-08..10, Phase 5); elevated helper (LAU-12, Phase 17); settings export/import UI (GEN-03, Phase 3); per-machine installer and winget (GEN-09, Phase 17); ARM64 build (CI is x64 only for now).
